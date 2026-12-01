@@ -331,8 +331,8 @@ model-index:
   - _Notes:_ Repo made public at `P-Hoep/Jevmma-2b`. Fixed root `jevmma.py` import shadowing by moving standalone HF SDK to `hf_bundle/jevmma.py`. Colab Cell 2 installs and tests ran cleanly.
 - [x] **1.2 Verify `google/gemma-4-E2B-it` hidden-state extraction & `SargeDev/jev-distill-corpus-v3` schema**
   - _Notes:_ Verified `google/gemma-4-E2B-it` loads cleanly on Colab (`10.2G` safetensors, 1951 tensors) and `SargeDev/jev-distill-corpus-v3` normalizes cleanly. W&B synced to `https://wandb.ai/spirit-train/jevma-4-E2B-it`.
-- [ ] **1.3 Run end-to-end Colab `SMOKE_TEST = True` (Phases 1 → 2 → 3 → Merge)**
-  - _Notes:_ Phase 1 smoke test (50 steps) succeeded (`val_kl_loss=0.3824`, `top1_accuracy=43.4%`, `ece=0.1288`, run `6au4h0gm`). Phase 2 hit `ValueError: Target module Gemma4ClippableLinear is not supported` because PEFT matched `q_proj` inside Gemma 4's vision/audio tower. Fixed via `resolve_lora_target_modules()` in `src/jevmma/modeling.py` to target only `nn.Linear`/`Linear4bit` (unwrapping `.linear` if needed) inside `language_model`. Ready to re-run Phase 2 & 3 smoke test.
+- [x] **1.3 Run end-to-end Colab `SMOKE_TEST = True` (Phases 1 → 2 → 3 → Merge)**
+  - _Notes:_ Completed end-to-end on Colab L4 (22 GiB). Phase 1 (50 steps) hit `val_kl_loss=0.3824`, `top1_accuracy=43.4%`, `ece=0.1288`. Fixed Phase 2 `Gemma4ClippableLinear` error via `resolve_lora_target_modules()`, fixed Phase 3 OOM by enabling gradient checkpointing + `batch_size=2, grad_accum_steps=8`, and fixed Colab's pre-installed `torchao==0.10.0` merge conflict via `pip uninstall -y torchao`. Merged `bfloat16` model exported to Drive, `eval_calibration.py` succeeded, and `serve.py` passed `/health` + `/v1/decide` smoke test (returning normalized probabilities). Ready for full training run.
 
 ### Phase 4: Full 3-Stage Training
 - [ ] **4.1 Stage 1 — Frozen-backbone MLP `DecisionHead` warmup (`train_phase1.py`)**
