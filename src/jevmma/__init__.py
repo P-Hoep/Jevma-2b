@@ -3,9 +3,12 @@
 from .modeling import DecisionHead, DecisionHeadConfig, JevmmaModel
 from .prompting import PROMPT_FORMAT_VERSION, format_decision_prompt
 
+Jevmma = JevmmaModel
+
 __all__ = [
     "DecisionHead",
     "DecisionHeadConfig",
+    "Jevmma",
     "JevmmaModel",
     "PROMPT_FORMAT_VERSION",
     "format_decision_prompt",

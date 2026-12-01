@@ -44,7 +44,11 @@ def main() -> None:
     head.save_pretrained(out_dir)
 
     # Copy HF inference & documentation companion files
-    for fname in ("jevmma.py", "handler.py", "LICENSE"):
+    hf_sdk = repo_root / "hf_bundle" / "jevmma.py"
+    if hf_sdk.is_file():
+        shutil.copy2(hf_sdk, out_dir / "jevmma.py")
+
+    for fname in ("handler.py", "LICENSE"):
         src = repo_root / fname
         if src.is_file():
             shutil.copy2(src, out_dir / fname)
