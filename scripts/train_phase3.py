@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import torch
 import yaml
-from peft import PeftModel
+from peft import PeftModel, prepare_model_for_kbit_training
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import AutoTokenizer, BitsAndBytesConfig, get_cosine_schedule_with_warmup
@@ -65,6 +68,7 @@ def main() -> None:
         quantization_config=bnb_cfg,
         device_map="auto",
     )
+    base = prepare_model_for_kbit_training(base, use_gradient_checkpointing=True)
     backbone = PeftModel.from_pretrained(base, str(phase2_dir), is_trainable=True)
     head = DecisionHead.from_pretrained(phase2_dir, device=device)
 
