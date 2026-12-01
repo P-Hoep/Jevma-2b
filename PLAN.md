@@ -1,0 +1,359 @@
+# Jevma-4-E2B-it (`p-hoep/jevma-4-E2B-it`): End-to-End Implementation, Training & Hugging Face Publishing Plan
+
+This document outlines the complete roadmap for modifying [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) into **Jevma-4-E2B-it**—a single-pass, calibrated **Jev (System 1) probabilistic decision model**—training it on **Google Colab** or **Vast.ai**, benchmarking it on **JevBench**, and publishing it cleanly to **Hugging Face** (`p-hoep/jevma-4-E2B-it`) and **GitHub**.
+
+> **IMPORTANT — Task Tracking & Agent Handoff Rule:**
+> 1. **Check off every completed item** (`- [ ]` → `- [x]`) in the **Master Execution Checklist (Section 10)** as soon as it is finished.
+> 2. **Add context notes under every task** explaining what was completed, which files/checkpoints/metrics were produced, any edge cases or workarounds encountered, and what the next session/model needs to know to continue cleanly.
+
+---
+
+## 1. Reference Review (from `links.txt` & `Qjev.md`)
+
+| Reference | Role in This Project |
+| :--- | :--- |
+| **[Gemma Tuning Hub](https://gemma.ai/tuning/#whats-next)** | Official Google Gemma fine-tuning best practices: SFT, LoRA/QLoRA hyperparameters, chat-turn formatting, prompt masking, `transformers`/`TRL`/`Unsloth` workflows, and post-tuning evaluation & export. |
+| **[AnkitNayak-dev/QJev-1.5B (HF)](https://huggingface.co/AnkitNayak-dev/QJev-1.5B)** & **[GitHub](https://github.com/AnkitNayak-dev/QJev-1.5B)** | Architectural and training blueprint: couples a 2-layer `float32` MLP `DecisionHead` to the final hidden state of a transformer backbone for single-pass (~30–40 ms) calibrated probability distributions over 2–10 choices; 3-phase training pipeline; JevBench reporting; FastAPI microservice (`serve.py`), HF Inference Endpoint `handler.py`, and multi-variant HF model family packaging. |
+| **`SargeDev/jev-distill-corpus-v3`** | ~741k-row distillation dataset containing `noul` (binary `[P(false), P(true)]`) and `choice` (2–10 option probability distributions) distilled from teacher Jev decision models. |
+| **[fstandhartinger/jevbench](https://github.com/fstandhartinger/jevbench)** | Official JevBench metamorphic evaluation harness (`jevbench-mini`: 240 cases, 50 scored relations, 1,468 trials) measuring strict (`tol=0.05`) and relaxed (`tol=0.10`) calibration & coherence across 7 formal dimensions. |
+
+---
+
+## 2. Phase 0: Pre-Flight Decisions & Repository Setup
+
+### 2.1 Locked Configuration & Base Model
+The following core project targets are locked in:
+
+- **Base Model:** [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it)
+  - **License:** Apache 2.0
+  - **Architecture:** `Gemma4ForConditionalGeneration` (`model_type: gemma4`, loaded via `AutoModelForMultimodalLM`)
+  - **Text Backbone Specs (`config.text_config`):** `hidden_size = 1536`, `num_hidden_layers = 35`
+  - **Single-Pass Strategy:** Invoke the language model decoder directly for text inputs (skipping vision/audio encoders and the vocabulary `lm_head` projection) and feed the last non-padding token's 1536-dim hidden state into the `float32` `DecisionHead`.
+- **Target Hugging Face Repository:** [`p-hoep/jevma-4-E2B-it`](https://huggingface.co/p-hoep/jevma-4-E2B-it)
+- **Compute Strategy:** Colab-first (`notebooks/train_colab.ipynb`) with a parallel Vast.ai notebook (`notebooks/train_vastai.ipynb`) for unattended full-corpus Phase 2 runs.
+
+> **Design rule:** `DecisionHead` reads `hidden_size` dynamically from `config.text_config.hidden_size` (falling back to `config.hidden_size`) and persists it in `decision_head_config.json`.
+
+### 2.2 Accounts, Credentials & Tracking
+1. **Hugging Face Account & Token:** Create a fine-grained HF Write token (`HF_TOKEN`). If using `google/gemma-2-2b-it`, accept the license agreement on the model page first.
+2. **Experiment Tracking (Recommended):** Set up a free Weights & Biases (`wandb`) project (e.g., `jevmma-2b`) to log KL loss, Expected Calibration Error (ECE), learning rate, and validation accuracy across all 3 training phases.
+3. **Target Repository Structure (`Jevmma-2b`):**
+   ```text
+   Jevmma-2b/
+   ├── PLAN.md                      # This roadmap
+   ├── README.md                    # GitHub repo overview & quickstart
+   ├── LICENSE                      # Apache 2.0 (plus base model license notice)
+   ├── requirements.txt             # Core training & inference dependencies
+   ├── configs/
+   │   ├── phase1_head.yaml         # Frozen-backbone MLP warmup config
+   │   ├── phase2_qlora.yaml        # Joint QLoRA + head training config
+   │   └── phase3_consistency.yaml  # Metamorphic consistency alignment config
+   ├── src/jevmma/
+   │   ├── __init__.py
+   │   ├── modeling.py              # DecisionHead + JevmmaModel wrapper
+   │   ├── prompting.py             # Canonical System 1 prompt formatter
+   │   ├── dataset.py               # jev-distill-corpus-v3 loader & collator
+   │   └── losses.py                # Masked KL-div + Phase 3 symmetric consistency loss
+   ├── scripts/
+   │   ├── prepare_data.py          # Dataset validation, filtering & train/val/OOD splits
+   │   ├── train_phase1.py          # Stage 1: Head warmup
+   │   ├── train_phase2.py          # Stage 2: QLoRA joint training
+   │   ├── train_phase3.py          # Stage 3: Consistency alignment
+   │   ├── merge_and_export.py      # Merge LoRA -> bf16, save LoRA & 4-bit variants
+   │   ├── eval_calibration.py      # Validation accuracy, ECE, latency & VRAM profiling
+   │   └── publish_hf.py            # Automated HF Hub upload & verification
+   ├── serve.py                     # FastAPI server (/v1/decide, /v1/systemone, /v1/chat/completions)
+   ├── handler.py                   # Hugging Face Inference Endpoints custom handler
+   ├── notebooks/
+   │   └── train_jevmma_colab.ipynb # End-to-end Colab runner
+   ├── docs/
+   │   ├── MODEL_CARD_TEMPLATE.md   # Hugging Face README.md (with YAML frontmatter)
+   │   ├── ARCHITECTURE.md          # Detailed model & head specification
+   │   └── TRAINING_LOG.md          # Hyperparameters, hardware, costs & run logs
+   ├── reports/jevbench/            # Archived machine-readable JevBench JSON outputs
+   └── tests/                       # Unit tests for masking, head parity, prompting, API
+   ```
+
+---
+
+## 3. Phase 1: Compute Environment Setup (Colab vs. Vast.ai)
+
+### 3.1 Platform Comparison & Recommendation
+
+| Factor | Google Colab (Pro / Pro+) | Vast.ai (On-Demand / Interruptible) |
+| :--- | :--- | :--- |
+| **Best GPU Tier** | L4 (24 GB) or A100 (40 GB) | RTX 4090 (24 GB, ~$0.30–$0.45/hr) or A100 80 GB (~$0.90–$1.40/hr) |
+| **Session Limits** | Idle disconnects & ~12–24h max runtime | Persistent until stopped; full SSH + `tmux` |
+| **Storage** | Ephemeral local disk; mount Google Drive for checkpoints | Persistent container disk (provision 60–100 GB) |
+| **Best Used For** | Prototyping, Phase 1 warmup, Phase 3 alignment, quick JevBench runs | Full Phase 2 QLoRA run across 655k–741k samples |
+
+- **Recommended workflow:** Develop & verify on **Colab (L4/A100)** with a 10k-sample smoke test, then run full **Phase 2** on **Vast.ai (1× A100 80GB or RTX 4090 24GB)** inside `tmux`, syncing checkpoints to a private Hugging Face repo every N steps so no progress is ever lost.
+
+### 3.2 Environment & Dependencies
+1. Use Python 3.10–3.12 and PyTorch 2.4+ with CUDA 12.1+.
+2. Core packages:
+   - `torch`, `transformers` (latest version supporting chosen Gemma family), `accelerate`, `peft`, `bitsandbytes`, `safetensors`, `datasets`, `huggingface_hub`
+   - `fastapi`, `uvicorn`, `pydantic` (for `serve.py` and JevBench evaluation)
+   - `wandb`, `scikit-learn`, `numpy`, `pyyaml`, `tqdm`
+3. **Gemma-specific attention note:** For `gemma-2-2b-it`, use `attn_implementation="eager"` or verify FlashAttention-2 / SDPA compatibility with logit soft-capping during training so gradients remain numerically stable.
+
+---
+
+## 4. Phase 2: Architecture Modification (Gemma 2B → Jevmma-2B)
+
+### 4.1 Single-Pass Decision Architecture
+Instead of generating tokens autoregressively, Jevmma-2B runs a **single forward pass** through the Gemma transformer backbone (skipping the large vocabulary `lm_head` projection during inference) and passes the **final non-padding token's hidden state** into a lightweight calibrated MLP head:
+
+```text
+[Canonical System 1 Prompt: Context + Formatted Candidate Choices (2..10)]
+                                    │
+                                    ▼
+             ┌─────────────────────────────────────────────┐
+             │  Gemma 2B Transformer Backbone (bfloat16)   │
+             │  (QLoRA adapted in Phase 2, merged at end)  │
+             └──────────────────────┬──────────────────────┘
+                                    │ Final non-pad token hidden state (dim = H)
+                                    ▼
+             ┌─────────────────────────────────────────────┐
+             │           LayerNorm(H)  [float32]           │
+             └──────────────────────┬──────────────────────┘
+                                    │
+                                    ▼
+             ┌─────────────────────────────────────────────┐
+             │     Linear(H -> 512) + GELU + Dropout(0.1)  │
+             └──────────────────────┬──────────────────────┘
+                                    │
+                                    ▼
+             ┌─────────────────────────────────────────────┐
+             │  Linear(512 -> 10) + Dynamic Logit Masking  │
+             └──────────────────────┬──────────────────────┘
+                                    │ Masked slots (idx >= num_choices) set to -1e4
+                                    ▼
+             [Softmax -> Calibrated Probability Distribution]
+```
+
+### 4.2 Critical Implementation Details
+1. **Last-Token Pooling:** With batched training (right-padding or left-padding), index the exact last non-padding token per sequence using `attention_mask` (never blindly take `[:, -1, :]` if right-padding is used). Standardize on **left-padding** or explicit index gathering (`seq_lens = attention_mask.sum(dim=1) - 1`).
+2. **Precision Strategy:** Keep backbone weights in `bfloat16` (or 4-bit NF4 during QLoRA) and keep `DecisionHead` strictly in `float32` during training and calibration (cast hidden state `.float()` before entering `DecisionHead`) to preserve fine-grained probability calibration.
+3. **Canonical Prompt Template (`prompting.py`):**
+   - Use a single deterministic prompt formatter shared across training, `jevmma.py`, `serve.py`, and `handler.py`.
+   - Format both `noul` (binary True/False) and `choice` (2–10 numbered/lettered options) consistently, respecting Gemma's chat turn tokens (`<start_of_turn>user\n...<end_of_turn>\n<start_of_turn>model\n`).
+4. **Weight Serialization Contract:**
+   - Backbone saved via standard `save_pretrained()` (`model*.safetensors`, `config.json`, tokenizer files).
+   - Decision head saved separately as `decision_head.safetensors` alongside `decision_head_config.json` (`hidden_size`, `intermediate_size: 512`, `max_choices: 10`, `dropout: 0.1`, `prompt_format_version`).
+
+---
+
+## 5. Phase 3: Dataset Preparation (`SargeDev/jev-distill-corpus-v3`)
+
+1. **Inspect & Audit Dataset:**
+   - Download `SargeDev/jev-distill-corpus-v3` (~741k rows) and inspect all columns, task types (`noul` vs `choice`), choice-count distribution (2 to 10), token length distribution under the Gemma tokenizer, and any NaN/malformed probability vectors.
+2. **Clean & Normalize Targets:**
+   - Filter out any samples with `< 2` or `> 10` choices, empty context, or invalid probability distributions.
+   - Re-normalize target probability vectors to sum to `1.0` (`float32`), clamp tiny numerical noise (`eps = 1e-7`), and pad target vectors to length `10` with zeros while storing `num_choices`.
+3. **Splits (No Leakage):**
+   - Create deterministic splits (fixed seed) grouped by underlying scenario/context so paraphrases or permutations do not leak across splits:
+     - **Train (~95%)**
+     - **In-Distribution Validation (~2.5%)**
+     - **Out-of-Distribution / Held-out Domain Split (~2.5%)**
+4. **Token Length Budgeting:**
+   - Measure 95th and 99th percentile token lengths (typically `max_length=512` or `1024`). Use dynamic padding per batch in the data collator to maximize GPU throughput.
+
+---
+
+## 6. Phase 4: Three-Stage Training Pipeline
+
+### Stage 1: MLP Decision Head Warmup (Frozen Backbone)
+- **Goal:** Teach the randomly initialized `DecisionHead` to read Gemma's pretrained final hidden states without corrupting backbone representations.
+- **Trainable params:** `DecisionHead` only (~1.2M params); Gemma backbone completely frozen (`requires_grad=False`, `bfloat16`).
+- **Loss:** Masked KL-Divergence between predicted `log_softmax(masked_logits)` and teacher `target_probs` (equivalent to soft cross-entropy up to an entropy constant).
+- **Suggested Hyperparameters:**
+  - Effective batch size: 32–64
+  - Optimizer: AdamW (`lr=1e-3`, `weight_decay=0.01`, cosine schedule, 5% warmup)
+  - Duration: ~30k–50k steps (or until validation KL/ECE plateaus)
+- **Exit Criteria:** Validation KL loss and ECE stabilize; model beats random baseline significantly on both `noul` and `choice` splits.
+
+### Stage 2: QLoRA Joint Optimization (Full Corpus)
+- **Goal:** Adapt Gemma's internal representations for probabilistic decision reasoning and out-of-distribution generalization.
+- **Setup:**
+  - Load Gemma backbone in 4-bit NF4 (`bnb_4bit_quant_type="nf4"`, `bnb_4bit_use_double_quant=True`, `bnb_4bit_compute_dtype=torch.bfloat16`) with gradient checkpointing enabled.
+  - Attach LoRA adapters (`r=16`, `lora_alpha=32`, `lora_dropout=0.05`) targeting `q_proj, k_proj, v_proj, o_proj` (and optionally `gate_proj, up_proj, down_proj` if VRAM permits).
+  - Load Stage 1 `decision_head.safetensors` and train jointly.
+- **Suggested Hyperparameters:**
+  - Differential learning rates: `2e-4` for LoRA parameters, `5e-4` for `DecisionHead`
+  - Effective batch size: 32–64 (via gradient accumulation)
+  - Scheduler: Cosine decay with 3% warmup, gradient clipping `1.0`
+  - Duration: 1 full epoch over the cleaned ~655k–741k corpus
+  - Checkpointing: Save every 5,000 steps + push best checkpoint to private HF repo.
+- **Exit Criteria:** Strong drop in validation KL loss & ECE and major OOD accuracy gain over Stage 1.
+
+### Stage 3: Cross-Format Metamorphic Consistency Alignment
+- **Goal:** Directly optimize the 7 formal JevBench metamorphic dimensions (permutation invariance, option key renaming, boolean probe equivalence, subset conditioning, partition conservation).
+- **Method:**
+  - Construct paired/grouped metamorphic training batches from the dataset:
+    1. **Choice Permutation Pairs:** Same scenario with options shuffled -> symmetric KL loss between aligned output distributions.
+    2. **Subset Conditioning (CHO.conditioning):** Remove an irrelevant/low-probability option -> remaining options' renormalized probabilities must match the full distribution's conditional probabilities.
+    3. **Boolean Probes (REP.type):** Convert a multi-option choice into binary `noul` probes -> marginal probabilities align.
+    4. **Key Renaming (REP.invariance):** Swap `A/B/C` vs `1/2/3` labels -> identical output distribution.
+  - Combined loss: `L_total = L_distill_KL + lambda_cons * L_symmetric_consistency` (e.g., `lambda_cons` in `0.2–0.5`).
+- **Suggested Hyperparameters:**
+  - Lower learning rate (`5e-5` LoRA, `1e-4` head)
+  - Duration: ~1,250–2,500 steps
+- **Exit Criteria:** Measurable improvement on JevBench strict (`tol=0.05`) score across `CHO.conditioning`, `MEA.partition`, `REP.type`, and `REP.equivariance` without degrading base accuracy.
+
+### (Optional) Stage 4: Abliteration Variant
+- If you also want an unaligned/uncensored variant (e.g., `Jevmma-2B-Abliterated` for emergency/security triage like QJev), apply directional refusal-vector orthogonalization (Arditi et al., 2024) across middle-to-late Gemma layers (`self_attn.o_proj` and `mlp.down_proj`) while leaving `decision_head.safetensors` untouched, then verify on safety-boundary vs. control scenarios.
+
+---
+
+## 7. Phase 5: Merging, Exporting & Model Family Packaging
+
+1. **Merge LoRA into Full Precision (`bfloat16`):**
+   - Load the original `bfloat16` base Gemma model (not 4-bit), load the Phase 3 PEFT adapter, run `model = model.merge_and_unload()`, and save to `artifacts/Jevmma-2B/`.
+   - Copy `decision_head.safetensors`, `decision_head_config.json`, tokenizer files, `jevmma.py`, and `handler.py`.
+2. **Parity Verification Test:**
+   - Run 100 validation prompts through both the unmerged QLoRA model and the merged `bfloat16` model; assert max probability delta is within expected quantization tolerance and top-1 agreement is >99%.
+3. **Create Model Family Variants (optional but recommended):**
+   - `<hf-user>/Jevmma-2B` — Flagship fused `bfloat16` + `decision_head.safetensors`
+   - `<hf-user>/Jevmma-2B-LoRA` — Lightweight PEFT adapter + `decision_head.safetensors`
+   - `<hf-user>/Jevmma-2B-4bit` — Pre-quantized NF4 backbone + `decision_head.safetensors`
+
+---
+
+## 8. Phase 6: Evaluation & JevBench Benchmarking
+
+1. **Implement Serving Layer (`serve.py`):**
+   - Expose three endpoints:
+     - `POST /v1/decide` — Native decision API returning `best_choice`, `confidence`, `probabilities`, and `latency_ms`.
+     - `POST /v1/systemone` — Official JevBench / BenchmarkHeaven protocol endpoint.
+     - `POST /v1/chat/completions` — OpenAI-compatible wrapper for agent drop-in use.
+2. **Run Official JevBench (`fstandhartinger/jevbench`):**
+   - Start `serve.py` locally (or on Vast.ai/Colab GPU).
+   - Run `jevbench-mini` (240 cases, 50 relations, 1,468 trials) at both **strict (`tol=0.05`)** and **relaxed (`tol=0.10`)** tolerances.
+   - Record all 7 metamorphic dimension scores (`BAT.isolation`, `REP.type`, `REP.invariance`, `LOG.bounds`, `CHO.conditioning`, `REP.equivariance`, `MEA.partition`) for **Phase 2 (pre-consistency)** vs. **Phase 3 (post-consistency)**.
+3. **Profile Performance:**
+   - Measure median (p50) and p95 single-pass latency (ms), throughput (decisions/sec), disk footprint (GB), and peak GPU VRAM (GB) on documented hardware (e.g., RTX 4090 / L4 / A100).
+4. **Archive Artifacts:**
+   - Save machine-readable JSON summaries to `reports/jevbench/` so all numbers in the Model Card are 100% reproducible.
+
+---
+
+## 9. Phase 7: Documentation & Proper Hugging Face Publishing
+
+### 9.1 Required Files in the Hugging Face Model Repo
+Ensure the published HF repository contains:
+- `README.md` — Complete Model Card with valid YAML metadata frontmatter
+- `config.json`, `generation_config.json`, `model*.safetensors`, `model.safetensors.index.json` (if sharded)
+- `tokenizer.json`, `tokenizer_config.json`, `special_tokens_map.json`
+- `decision_head.safetensors` & `decision_head_config.json`
+- `jevmma.py` — Minimal standalone Python loader (`Jevmma.from_pretrained(...)`)
+- `handler.py` — `EndpointHandler` for Hugging Face Inference Endpoints
+- `LICENSE` (and `NOTICE` if applicable)
+
+### 9.2 Hugging Face Model Card YAML Frontmatter Checklist
+Include complete metadata at the top of the HF `README.md` so Hugging Face properly indexes the model tree, dataset links, tags, and evaluation metrics:
+```yaml
+---
+language:
+  - en
+license: apache-2.0 # or gemma if using gemma-2-2b-it
+base_model:
+  - google/gemma-4-E2B-it # update to chosen base model
+datasets:
+  - SargeDev/jev-distill-corpus-v3
+library_name: transformers
+pipeline_tag: text-classification
+tags:
+  - gemma
+  - decision-making
+  - decision-model
+  - ai-agents
+  - action-selection
+  - probabilistic-reasoning
+  - low-latency
+  - qlora
+  - jevbench
+  - jev
+model-index:
+  - name: Jevmma-2B
+    results:
+      - task:
+          type: text-classification
+          name: Probabilistic Decision Making
+        dataset:
+          name: JevBench-Mini
+          type: jevbench-mini
+        metrics:
+          - name: Strict Calibration Score (tol=0.05)
+            type: accuracy
+            value: 0.00 # fill after Phase 6 evaluation
+          - name: Relaxed Calibration Score (tol=0.10)
+            type: accuracy
+            value: 0.00 # fill after Phase 6 evaluation
+---
+```
+
+### 9.3 Model Card Content Checklist
+1. **Overview & Key Characteristics:** Single-pass latency, calibrated probabilities, dynamic 2–10 choices, precision (`bf16` backbone + `fp32` head).
+2. **Important Inference Notice:** Clearly state that standard `pipeline("text-classification")` will not automatically load `decision_head.safetensors`, and provide both the 1-line `Jevmma.from_pretrained(...)` SDK snippet and a zero-dependency PyTorch snippet.
+3. **Architecture Diagram:** Clear ASCII/Mermaid diagram showing the Gemma 2B backbone + 2-layer MLP `DecisionHead`.
+4. **Training Summary:** Reference all 3 phases, `SargeDev/jev-distill-corpus-v3`, hardware used, and link to `docs/TRAINING_LOG.md`.
+5. **Reproducible Benchmarks:** Comparison table (including `QJev-1.5B`, `decision-2b`, `pjev-2b`, etc.), 7-dimension metamorphic consistency breakdown (Phase 2 vs. Phase 3), and hardware measurement conditions.
+6. **Serving & Deployment:** `serve.py` cURL examples, HF Inference Endpoints (`handler.py`), and GGUF/vLLM clarification note.
+7. **Limitations, Bias & Licensing:** Proper attribution to Google Gemma, `SargeDev/jev-distill-corpus-v3`, `AnkitNayak-dev/QJev-1.5B`, and `fstandhartinger/jevbench`, plus BibTeX citation.
+
+### 9.4 Publish & Smoke-Test Verification
+1. Upload via `scripts/publish_hf.py` using `huggingface_hub.HfApi().upload_folder(...)` (never push large weights via raw git without Xet/LFS).
+2. Open a fresh Python environment (or clean Colab runtime), run `Jevmma.from_pretrained("<hf-user>/Jevmma-2B")`, execute a sample `decide()` call, and verify:
+   - Model downloads cleanly with no missing files
+   - Probabilities sum to `1.0`
+   - Dynamic masking works for 2, 4, and 10 choices
+   - HF Model Card renders cleanly (YAML tags, `base_model` tree link, dataset link, and benchmark table).
+
+---
+
+## 10. Master Execution Checklist & Progress Log
+
+> **Rule:** Check off each item (`- [x]`) upon completion and fill in `Notes:` with concrete context (files touched, metrics, hardware, issues resolved) so any model or human picking up the project has complete continuity.
+
+### Phase 0: Pre-Flight & Scaffolding
+- [x] **0.1 Review reference links (`links.txt`, `Qjev.md`) & lock base model / HF target**
+  - _Notes:_ Locked `google/gemma-4-E2B-it` (Apache 2.0, `text_config.hidden_size=1536`, 35 layers) as base model and `p-hoep/jevma-4-E2B-it` as target HF repo. Colab selected as primary training target with Vast.ai notebook also prepared.
+- [x] **0.2 Scaffold core package (`src/jevmma/`), configs, scripts, serving, docs & tests**
+  - _Notes:_ Created `src/jevmma/{modeling,prompting,dataset,losses}.py`, `configs/phase{1_head,2_qlora,3_consistency}.yaml`, `scripts/{train_phase1,train_phase2,train_phase3,merge_and_export,eval_calibration,publish_hf}.py`, `jevmma.py`, `handler.py`, `serve.py`, `README.md`, `LICENSE`, `docs/{MODEL_CARD_TEMPLATE,ARCHITECTURE,TRAINING_LOG}.md`, and `tests/test_jevmma.py`. Verified all Python files compile via `py_compile`.
+- [x] **0.3 Prepare Google Colab and Vast.ai notebooks**
+  - _Notes:_ Created `notebooks/train_colab.ipynb` (Drive mount + `SMOKE_TEST` toggle + HF publish) and `notebooks/train_vastai.ipynb` (`/workspace` + `tmux` guidance). Verified both parse as valid `nbformat 4` JSON.
+- [ ] **0.4 Push repository to GitHub & configure HF / W&B secrets**
+  - _Notes:_ _Pending — record GitHub repo URL, confirm `HF_TOKEN` secret is set in Colab/Vast.ai, and note W&B project if enabled._
+
+### Phase 1–3: Environment, Dataset & Smoke Test
+- [ ] **1.1 Run unit tests (`pytest -q`) in target GPU environment**
+  - _Notes:_ _Pending — record Python/PyTorch/Transformers/PEFT versions and confirm all tests in `tests/test_jevmma.py` pass._
+- [ ] **1.2 Verify `google/gemma-4-E2B-it` hidden-state extraction & `SargeDev/jev-distill-corpus-v3` schema**
+  - _Notes:_ _Pending — confirm `normalize_record()` matches live corpus columns and document any schema adjustments made._
+- [ ] **1.3 Run end-to-end Colab `SMOKE_TEST = True` (Phases 1 → 2 → 3 → Merge)**
+  - _Notes:_ _Pending — record GPU type, VRAM peak, smoke-test KL loss, and confirm checkpoint saving to Google Drive works._
+
+### Phase 4: Full 3-Stage Training
+- [ ] **4.1 Stage 1 — Frozen-backbone MLP `DecisionHead` warmup (`train_phase1.py`)**
+  - _Notes:_ _Pending — log steps, runtime, hardware, best val KL loss, val top-1 accuracy, ECE, and checkpoint path._
+- [ ] **4.2 Stage 2 — QLoRA joint optimization (`train_phase2.py`)**
+  - _Notes:_ _Pending — log platform (Colab vs Vast.ai), corpus size, runtime/cost, best val KL/ECE/OOD accuracy, and checkpoint path._
+- [ ] **4.3 Stage 3 — Metamorphic cross-format consistency alignment (`train_phase3.py`)**
+  - _Notes:_ _Pending — log steps, `lambda_consistency`, distillation vs. consistency loss, and checkpoint path._
+
+### Phase 5–6: Merge, Calibration & JevBench Evaluation
+- [ ] **5.1 Merge LoRA into `bfloat16` & verify parity (`merge_and_export.py`)**
+  - _Notes:_ _Pending — record merged artifact path, disk size, and unmerged-vs-merged top-1 agreement / max prob delta._
+- [ ] **6.1 Run calibration, latency (p50/p95) & peak VRAM profiling (`eval_calibration.py`)**
+  - _Notes:_ _Pending — record metrics from `reports/calibration_summary.json` and GPU hardware used._
+- [ ] **6.2 Run official JevBench (`fstandhartinger/jevbench`) against `serve.py`**
+  - _Notes:_ _Pending — record strict (`tol=0.05`) and relaxed (`tol=0.10`) scores, all 7 metamorphic dimension deltas (Phase 2 vs Phase 3), and archive JSON under `reports/jevbench/`._
+
+### Phase 7: Documentation & Hugging Face Publishing
+- [ ] **7.1 Finalize `docs/TRAINING_LOG.md` & HF Model Card (`artifacts/jevma-4-E2B-it/README.md`)**
+  - _Notes:_ _Pending — populate YAML `model-index` values, benchmark tables, latency/VRAM specs, and license/attribution checks._
+- [ ] **7.2 Publish to Hugging Face (`p-hoep/jevma-4-E2B-it`) via `scripts/publish_hf.py`**
+  - _Notes:_ _Pending — record commit URL and verify all required files (`decision_head.safetensors`, `decision_head_config.json`, `jevmma.py`, `handler.py`, `README.md`, `LICENSE`) are present._
+- [ ] **7.3 Clean-runtime download & inference verification**
+  - _Notes:_ _Pending — confirm `Jevmma.from_pretrained("p-hoep/jevma-4-E2B-it")` works in a fresh runtime, probabilities sum to 1.0, dynamic masking passes for 2/4/10 choices, and HF Model Card / `base_model` tree renders cleanly._

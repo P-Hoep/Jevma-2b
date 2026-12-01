@@ -1,0 +1,16 @@
+base_model: google/gemma-4-E2B-it
+dataset_id: SargeDev/jev-distill-corpus-v3
+output_dir: checkpoints/phase1_head
+max_length: 512
+max_samples: 100000 # set null for full corpus
+batch_size: 16
+grad_accum_steps: 2
+lr: 1.0e-3
+weight_decay: 0.01
+max_steps: 50000
+warmup_ratio: 0.05
+eval_every: 1000
+save_every: 2500
+seed: 42
+load_in_4bit: false
+wandb_project: jevma-4-E2B-it

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jevmma"
+version = "0.1.0"
+description = "Jevma-4-E2B-it: Single-pass calibrated probabilistic decision model built on google/gemma-4-E2B-it"
+readme = "README.md"
+license = { text = "Apache-2.0" }
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.4.0",
+    "transformers>=4.52.0",
+    "accelerate>=1.2.0",
+    "peft>=0.14.0",
+    "safetensors>=0.4.5",
+    "huggingface_hub>=0.28.0",
+    "pyyaml>=6.0.2",
+    "numpy>=1.26.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

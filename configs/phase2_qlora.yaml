@@ -1,0 +1,26 @@
+base_model: google/gemma-4-E2B-it
+dataset_id: SargeDev/jev-distill-corpus-v3
+init_head_dir: checkpoints/phase1_head/best
+output_dir: checkpoints/phase2_qlora
+max_length: 512
+max_samples: null # full corpus (~741k rows)
+batch_size: 8
+grad_accum_steps: 4
+lora_lr: 2.0e-4
+head_lr: 5.0e-4
+weight_decay: 0.01
+epochs: 1
+warmup_ratio: 0.03
+eval_every: 2000
+save_every: 5000
+seed: 42
+lora_r: 16
+lora_alpha: 32
+lora_dropout: 0.05
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+wandb_project: jevma-4-E2B-it
+hf_backup_repo: null # optional private repo e.g. p-hoep/jevma-4-E2B-it-checkpoints

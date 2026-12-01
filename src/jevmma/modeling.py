@@ -1,0 +1,307 @@
+"""Core Jevmma architecture: Gemma 4 E2B backbone + calibrated float32 MLP DecisionHead."""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Sequence
+
+import torch
+import torch.nn as nn
+from huggingface_hub import hf_hub_download
+from safetensors.torch import load_file, save_file
+from transformers import AutoConfig, AutoTokenizer
+
+from .prompting import PROMPT_FORMAT_VERSION, format_decision_prompt
+
+HEAD_WEIGHTS_FILENAME = "decision_head.safetensors"
+HEAD_CONFIG_FILENAME = "decision_head_config.json"
+
+
+@dataclass
+class DecisionHeadConfig:
+    hidden_size: int = 1536
+    intermediate_size: int = 512
+    max_choices: int = 10
+    dropout: float = 0.1
+    prompt_format_version: str = PROMPT_FORMAT_VERSION
+
+    def save(self, save_dir: str | os.PathLike[str]) -> Path:
+        path = Path(save_dir) / HEAD_CONFIG_FILENAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
+        return path
+
+    @classmethod
+    def load(cls, path_or_repo: str | os.PathLike[str]) -> "DecisionHeadConfig":
+        local_path = Path(path_or_repo) / HEAD_CONFIG_FILENAME
+        if local_path.is_file():
+            data = json.loads(local_path.read_text(encoding="utf-8"))
+            return cls(**data)
+        downloaded = hf_hub_download(repo_id=str(path_or_repo), filename=HEAD_CONFIG_FILENAME)
+        data = json.loads(Path(downloaded).read_text(encoding="utf-8"))
+        return cls(**data)
+
+
+class DecisionHead(nn.Module):
+    """Two-layer float32 MLP head with dynamic logit masking for 2..10 choices."""
+
+    def __init__(self, config: DecisionHeadConfig | None = None):
+        super().__init__()
+        self.config = config or DecisionHeadConfig()
+        self.norm = nn.LayerNorm(self.config.hidden_size)
+        self.dense = nn.Linear(self.config.hidden_size, self.config.intermediate_size)
+        self.act = nn.GELU()
+        self.drop = nn.Dropout(self.config.dropout)
+        self.out_proj = nn.Linear(self.config.intermediate_size, self.config.max_choices)
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        num_choices: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """Project final hidden state to masked choice logits in float32.
+
+        Args:
+            hidden_states: Tensor of shape ``(batch_size, hidden_size)``.
+            num_choices: Optional LongTensor of shape ``(batch_size,)`` with values in ``[2, max_choices]``.
+        """
+        x = hidden_states.float()
+        h = self.drop(self.act(self.dense(self.norm(x))))
+        logits = self.out_proj(h)
+        if num_choices is not None:
+            slots = torch.arange(self.config.max_choices, device=logits.device).unsqueeze(0)
+            mask = slots >= num_choices.to(device=logits.device).unsqueeze(1)
+            logits = logits.masked_fill(mask, -1e4)
+        return logits
+
+    def save_pretrained(self, save_dir: str | os.PathLike[str]) -> None:
+        save_path = Path(save_dir)
+        save_path.mkdir(parents=True, exist_ok=True)
+        self.config.save(save_path)
+        state = {k: v.detach().cpu().float().contiguous() for k, v in self.state_dict().items()}
+        save_file(state, str(save_path / HEAD_WEIGHTS_FILENAME))
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        path_or_repo: str | os.PathLike[str],
+        device: str | torch.device = "cpu",
+    ) -> "DecisionHead":
+        local_dir = Path(path_or_repo)
+        config = DecisionHeadConfig.load(path_or_repo)
+        head = cls(config)
+        local_weights = local_dir / HEAD_WEIGHTS_FILENAME
+        weights_file = (
+            str(local_weights)
+            if local_weights.is_file()
+            else hf_hub_download(repo_id=str(path_or_repo), filename=HEAD_WEIGHTS_FILENAME)
+        )
+        head.load_state_dict(load_file(weights_file), strict=True)
+        return head.to(device=device, dtype=torch.float32)
+
+
+def resolve_hidden_size(config: Any) -> int:
+    """Resolve text hidden size for Gemma 4 multimodal or standard causal LM configs."""
+    text_cfg = getattr(config, "text_config", None)
+    if text_cfg is not None and getattr(text_cfg, "hidden_size", None) is not None:
+        return int(text_cfg.hidden_size)
+    if getattr(config, "hidden_size", None) is not None:
+        return int(config.hidden_size)
+    raise ValueError("Unable to determine hidden_size from model config.")
+
+
+def load_backbone(
+    model_id_or_path: str,
+    torch_dtype: torch.dtype = torch.bfloat16,
+    quantization_config: Any = None,
+    device_map: Any = "auto",
+    attn_implementation: str | None = None,
+) -> nn.Module:
+    """Load Gemma 4 E2B (AutoModelForMultimodalLM) or fallback causal LM backbone."""
+    cfg = AutoConfig.from_pretrained(model_id_or_path)
+    kwargs: dict[str, Any] = {
+        "torch_dtype": torch_dtype,
+        "device_map": device_map,
+    }
+    if quantization_config is not None:
+        kwargs["quantization_config"] = quantization_config
+    if attn_implementation is not None:
+        kwargs["attn_implementation"] = attn_implementation
+
+    is_multimodal = getattr(cfg, "model_type", "").startswith("gemma4") or hasattr(cfg, "text_config")
+    if is_multimodal:
+        try:
+            from transformers import AutoModelForMultimodalLM
+
+            return AutoModelForMultimodalLM.from_pretrained(model_id_or_path, **kwargs)
+        except ImportError:
+            from transformers import AutoModelForImageTextToText
+
+            return AutoModelForImageTextToText.from_pretrained(model_id_or_path, **kwargs)
+
+    from transformers import AutoModelForCausalLM
+
+    return AutoModelForCausalLM.from_pretrained(model_id_or_path, **kwargs)
+
+
+def extract_last_token_hidden_state(
+    backbone: nn.Module,
+    input_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+) -> torch.Tensor:
+    """Run a single forward pass and gather the final non-padding token's hidden state.
+
+    Automatically targets the inner text decoder on multimodal models (like Gemma 4 E2B)
+    to avoid vision/audio towers and the vocabulary lm_head projection.
+    """
+    target = backbone
+    # Unwrap PEFT wrapper if present while keeping LoRA hooks active on the submodules.
+    if hasattr(target, "base_model") and hasattr(target.base_model, "model"):
+        inner = target.base_model.model
+    else:
+        inner = target
+
+    if hasattr(inner, "model") and hasattr(inner.model, "language_model"):
+        outputs = inner.model.language_model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            use_cache=False,
+            return_dict=True,
+        )
+        hidden = outputs.last_hidden_state
+    elif hasattr(inner, "language_model"):
+        lm = inner.language_model
+        lm_core = lm.model if hasattr(lm, "model") else lm
+        outputs = lm_core(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            use_cache=False,
+            return_dict=True,
+        )
+        hidden = outputs.last_hidden_state
+    elif hasattr(inner, "model"):
+        outputs = inner.model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            use_cache=False,
+            return_dict=True,
+        )
+        hidden = outputs.last_hidden_state
+    else:
+        outputs = backbone(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            output_hidden_states=True,
+            use_cache=False,
+            return_dict=True,
+        )
+        hidden = outputs.hidden_states[-1]
+
+    # Gather last non-padding token index per batch row (works for both left and right padding).
+    batch_size, seq_len = attention_mask.shape
+    positions = torch.arange(seq_len, device=attention_mask.device).unsqueeze(0).expand(batch_size, -1)
+    masked_positions = positions * attention_mask.long()
+    last_idx = masked_positions.max(dim=1).values
+    batch_indices = torch.arange(batch_size, device=hidden.device)
+    return hidden[batch_indices, last_idx, :]
+
+
+class JevmmaModel(nn.Module):
+    """Unified single-pass Jev decision model combining Gemma 4 E2B + DecisionHead."""
+
+    def __init__(
+        self,
+        backbone: nn.Module,
+        decision_head: DecisionHead,
+        tokenizer: Any,
+    ):
+        super().__init__()
+        self.backbone = backbone
+        self.decision_head = decision_head
+        self.tokenizer = tokenizer
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor,
+        num_choices: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        pooled = extract_last_token_hidden_state(self.backbone, input_ids, attention_mask)
+        return self.decision_head(pooled, num_choices=num_choices)
+
+    @torch.inference_mode()
+    def decide(
+        self,
+        context: str,
+        choices: Sequence[str],
+        question: str | None = None,
+        key_style: str = "alpha",
+        max_length: int = 1024,
+    ) -> dict[str, Any]:
+        """Run single-pass calibrated decision inference over 2..10 candidate choices."""
+        t0 = time.perf_counter()
+        prompt = format_decision_prompt(
+            context=context,
+            choices=choices,
+            question=question,
+            key_style=key_style,
+            use_gemma_turns=True,
+        )
+        encoded = self.tokenizer(
+            prompt,
+            return_tensors="pt",
+            truncation=True,
+            max_length=max_length,
+        )
+        device = next(self.decision_head.parameters()).device
+        input_ids = encoded["input_ids"].to(device)
+        attention_mask = encoded["attention_mask"].to(device)
+        num_choices = torch.tensor([len(choices)], dtype=torch.long, device=device)
+
+        logits = self.forward(input_ids=input_ids, attention_mask=attention_mask, num_choices=num_choices)
+        probs = torch.softmax(logits[:, : len(choices)], dim=-1)[0].cpu().tolist()
+        latency_ms = (time.perf_counter() - t0) * 1000.0
+
+        best_idx = max(range(len(probs)), key=lambda i: probs[i])
+        return {
+            "best_index": best_idx,
+            "best_choice": choices[best_idx],
+            "confidence": round(probs[best_idx] * 100.0, 2),
+            "probabilities": {choice: round(p * 100.0, 2) for choice, p in zip(choices, probs)},
+            "raw_probabilities": probs,
+            "latency_ms": round(latency_ms, 2),
+        }
+
+    def save_pretrained(self, save_dir: str | os.PathLike[str]) -> None:
+        save_path = Path(save_dir)
+        save_path.mkdir(parents=True, exist_ok=True)
+        self.backbone.save_pretrained(save_path)
+        self.tokenizer.save_pretrained(save_path)
+        self.decision_head.save_pretrained(save_path)
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        model_id_or_path: str = "p-hoep/jevma-4-E2B-it",
+        torch_dtype: torch.dtype = torch.bfloat16,
+        device_map: Any = "auto",
+        quantization_config: Any = None,
+    ) -> "JevmmaModel":
+        tokenizer = AutoTokenizer.from_pretrained(model_id_or_path)
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
+        backbone = load_backbone(
+            model_id_or_path=model_id_or_path,
+            torch_dtype=torch_dtype,
+            quantization_config=quantization_config,
+            device_map=device_map,
+        )
+        head_device = next(backbone.parameters()).device
+        head = DecisionHead.from_pretrained(model_id_or_path, device=head_device)
+        backbone.eval()
+        head.eval()
+        return cls(backbone=backbone, decision_head=head, tokenizer=tokenizer)

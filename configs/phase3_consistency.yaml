@@ -1,0 +1,17 @@
+base_model: google/gemma-4-E2B-it
+dataset_id: SargeDev/jev-distill-corpus-v3
+phase2_dir: checkpoints/phase2_qlora/best
+output_dir: checkpoints/phase3_consistency
+max_length: 512
+max_samples: 50000
+batch_size: 4
+grad_accum_steps: 4
+lora_lr: 5.0e-5
+head_lr: 1.0e-4
+lambda_consistency: 0.35
+max_steps: 1500
+warmup_ratio: 0.05
+eval_every: 250
+save_every: 500
+seed: 42
+wandb_project: jevma-4-E2B-it
