@@ -23,6 +23,7 @@ from jevmma.modeling import (
     extract_last_token_hidden_state,
     load_backbone,
     resolve_hidden_size,
+    resolve_lora_target_modules,
 )
 from jevmma.tracking import finish_wandb, init_wandb, log_metrics
 
@@ -115,11 +116,13 @@ def main() -> None:
     )
     backbone = prepare_model_for_kbit_training(backbone, use_gradient_checkpointing=True)
 
+    target_modules = resolve_lora_target_modules(backbone, cfg["lora_target_modules"])
+    print(f"Resolved {len(target_modules)} text language_model LoRA target modules.")
     lora_cfg = LoraConfig(
         r=cfg["lora_r"],
         lora_alpha=cfg["lora_alpha"],
         lora_dropout=cfg["lora_dropout"],
-        target_modules=cfg["lora_target_modules"],
+        target_modules=target_modules,
         bias="none",
         task_type="FEATURE_EXTRACTION",
     )

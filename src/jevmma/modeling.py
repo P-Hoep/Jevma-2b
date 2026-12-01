@@ -114,6 +114,35 @@ def resolve_hidden_size(config: Any) -> int:
     raise ValueError("Unable to determine hidden_size from model config.")
 
 
+def resolve_lora_target_modules(backbone: nn.Module, target_suffixes: Sequence[str]) -> list[str]:
+    """Select only supported nn.Linear / Linear4bit modules inside the text language_model.
+
+    Skips vision/audio towers (e.g. Gemma4ClippableLinear) and automatically unwraps
+    `.linear` if a language_model projection uses a clippable wrapper.
+    """
+    named = dict(backbone.named_modules())
+    has_lm = any("language_model" in name for name in named)
+    suffix_set = set(target_suffixes)
+    matched: list[str] = []
+
+    for name, module in named.items():
+        if has_lm and "language_model" not in name:
+            continue
+        leaf = name.rsplit(".", 1)[-1]
+        if leaf not in suffix_set:
+            continue
+        if isinstance(module, nn.Linear):
+            matched.append(name)
+        elif hasattr(module, "linear") and isinstance(module.linear, nn.Linear):
+            matched.append(f"{name}.linear")
+
+    if not matched:
+        raise ValueError(
+            f"No supported Linear LoRA target modules found for suffixes {list(target_suffixes)}."
+        )
+    return matched
+
+
 def load_backbone(
     model_id_or_path: str,
     torch_dtype: torch.dtype = torch.bfloat16,
@@ -124,7 +153,7 @@ def load_backbone(
     """Load Gemma 4 E2B (AutoModelForMultimodalLM) or fallback causal LM backbone."""
     cfg = AutoConfig.from_pretrained(model_id_or_path)
     kwargs: dict[str, Any] = {
-        "torch_dtype": torch_dtype,
+        "dtype": torch_dtype,
         "device_map": device_map,
     }
     if quantization_config is not None:

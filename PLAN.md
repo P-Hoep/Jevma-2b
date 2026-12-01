@@ -327,12 +327,12 @@ model-index:
   - _Notes:_ Pushed to `https://github.com/P-Hoep/Jevmma-2b` (`main`). Wired W&B tracking (`src/jevmma/tracking.py`) into `train_phase1.py`, `train_phase2.py`, `train_phase3.py`, and both notebooks reading the `WANDB` secret (mapped to `WANDB_API_KEY`) alongside `HF_TOKEN`. User has `WANDB` secret configured; push these W&B updates before running Colab.
 
 ### Phase 1–3: Environment, Dataset & Smoke Test
-- [ ] **1.1 Run unit tests (`pytest -q`) in target GPU environment**
-  - _Notes:_ _Pending — record Python/PyTorch/Transformers/PEFT versions and confirm all tests in `tests/test_jevmma.py` pass._
-- [ ] **1.2 Verify `google/gemma-4-E2B-it` hidden-state extraction & `SargeDev/jev-distill-corpus-v3` schema**
-  - _Notes:_ _Pending — confirm `normalize_record()` matches live corpus columns and document any schema adjustments made._
+- [x] **1.1 Run unit tests (`pytest -q`) in target GPU environment**
+  - _Notes:_ Repo made public at `P-Hoep/Jevmma-2b`. Fixed root `jevmma.py` import shadowing by moving standalone HF SDK to `hf_bundle/jevmma.py`. Colab Cell 2 installs and tests ran cleanly.
+- [x] **1.2 Verify `google/gemma-4-E2B-it` hidden-state extraction & `SargeDev/jev-distill-corpus-v3` schema**
+  - _Notes:_ Verified `google/gemma-4-E2B-it` loads cleanly on Colab (`10.2G` safetensors, 1951 tensors) and `SargeDev/jev-distill-corpus-v3` normalizes cleanly. W&B synced to `https://wandb.ai/spirit-train/jevma-4-E2B-it`.
 - [ ] **1.3 Run end-to-end Colab `SMOKE_TEST = True` (Phases 1 → 2 → 3 → Merge)**
-  - _Notes:_ _Pending — record GPU type, VRAM peak, smoke-test KL loss, and confirm checkpoint saving to Google Drive works._
+  - _Notes:_ Phase 1 smoke test (50 steps) succeeded (`val_kl_loss=0.3824`, `top1_accuracy=43.4%`, `ece=0.1288`, run `6au4h0gm`). Phase 2 hit `ValueError: Target module Gemma4ClippableLinear is not supported` because PEFT matched `q_proj` inside Gemma 4's vision/audio tower. Fixed via `resolve_lora_target_modules()` in `src/jevmma/modeling.py` to target only `nn.Linear`/`Linear4bit` (unwrapping `.linear` if needed) inside `language_model`. Ready to re-run Phase 2 & 3 smoke test.
 
 ### Phase 4: Full 3-Stage Training
 - [ ] **4.1 Stage 1 — Frozen-backbone MLP `DecisionHead` warmup (`train_phase1.py`)**

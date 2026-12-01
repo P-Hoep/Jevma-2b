@@ -20,6 +20,7 @@ from jevmma.modeling import (
     DecisionHeadConfig,
     extract_last_token_hidden_state,
     resolve_hidden_size,
+    resolve_lora_target_modules,
 )
 from jevmma.prompting import format_decision_prompt
 
@@ -137,6 +138,25 @@ def test_normalize_record_and_deterministic_split():
     s1 = deterministic_split("same context")
     s2 = deterministic_split("same context")
     assert s1 == s2 and s1 in {"train", "val", "ood"}
+
+
+def test_resolve_lora_target_modules_skips_vision_clippable_linear():
+    class ClippableLinear(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.linear = torch.nn.Linear(8, 8)
+
+    class DummyMultimodal(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.vision_tower = torch.nn.Module()
+            self.vision_tower.q_proj = ClippableLinear()
+            self.language_model = torch.nn.Module()
+            self.language_model.q_proj = torch.nn.Linear(16, 16)
+            self.language_model.v_proj = ClippableLinear()
+
+    targets = resolve_lora_target_modules(DummyMultimodal(), ["q_proj", "v_proj"])
+    assert targets == ["language_model.q_proj", "language_model.v_proj.linear"]
 
 
 def test_notebooks_are_valid_json():
