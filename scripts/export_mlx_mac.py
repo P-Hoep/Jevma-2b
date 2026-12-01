@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Run on Apple Silicon Mac: convert pruned p-hoep/jevma-4-E2B-it to MLX 4-bit / 8-bit & publish to HF."""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+from pathlib import Path
+
+from huggingface_hub import HfApi, snapshot_download
+
+
+def build_mlx_readme(variant_repo: str, parent_repo: str, bits: int) -> str:
+    return f"""---
+language:
+  - en
+license: apache-2.0
+base_model:
+  - {parent_repo}
+datasets:
+  - SargeDev/jev-distill-corpus-v3
+library_name: mlx
+pipeline_tag: text-classification
+tags:
+  - mlx
+  - apple-silicon
+  - gemma4
+  - gemma
+  - text-only
+  - pruned
+  - decision-making
+  - decision-model
+  - probabilistic-reasoning
+  - low-latency
+  - jevbench
+  - jev
+  - {bits}-bit
+---
+
+# {variant_repo.split('/')[-1]} (Apple Silicon MLX {bits}-bit)
+
+Native **Apple Silicon (M1/M2/M3/M4 Metal GPU)** `{bits}-bit` MLX quantized version of [`{parent_repo}`](https://huggingface.co/{parent_repo}), with unused vision/audio towers stripped and the 2-layer MLP `DecisionHead` (`decision_head.safetensors`) preserved in full `float32`.
+
+## Quickstart on Mac (Apple Silicon)
+```bash
+pip install mlx mlx-lm huggingface_hub
+```
+```python
+from jevmma_mlx import JevmmaMLX
+
+model = JevmmaMLX.from_pretrained("{variant_repo}")
+print(model.decide(
+    context="Primary database replica CPU hit 100% and connection pool is exhausted.",
+    choices=["Trigger automated failover", "Restart primary daemon", "Silence alerts"],
+))
+```
+"""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", type=str, default="p-hoep/jevma-4-E2B-it", help="Local pruned bf16 dir or HF repo")
+    parser.add_argument("--base-hf-repo", type=str, default="p-hoep/jevma-4-E2B-it")
+    parser.add_argument("--out-root", type=str, default="artifacts")
+    parser.add_argument("--bits", nargs="+", type=int, default=[4, 8], choices=[4, 8])
+    parser.add_argument("--upload", action="store_true")
+    parser.add_argument("--private", action="store_true")
+    args = parser.parse_args()
+
+    repo_root = Path(".")
+    src_path = Path(args.source)
+    if not src_path.is_dir():
+        src_path = Path(snapshot_download(repo_id=args.source))
+
+    for bits in args.bits:
+        out_dir = Path(args.out_root) / f"jevma-4-E2B-it-MLX-{bits}bit"
+        variant_repo = f"{args.base_hf_repo}-MLX-{bits}bit"
+        if out_dir.exists():
+            shutil.rmtree(out_dir)
+
+        print(f"\n[MLX {bits}-bit] Converting {src_path} -> {out_dir}...")
+        subprocess.run(
+            [
+                "python3",
+                "-m",
+                "mlx_lm.convert",
+                "--hf-path",
+                str(src_path),
+                "--mlx-path",
+                str(out_dir),
+                "-q",
+                "--q-bits",
+                str(bits),
+            ],
+            check=True,
+        )
+
+        # Copy unquantized float32 DecisionHead + Mac MLX SDK + License + Model Card
+        for fname in ("decision_head.safetensors", "decision_head_config.json"):
+            shutil.copy2(src_path / fname, out_dir / fname)
+        shutil.copy2(repo_root / "hf_bundle" / "jevmma_mlx.py", out_dir / "jevmma_mlx.py")
+        if (repo_root / "LICENSE").is_file():
+            shutil.copy2(repo_root / "LICENSE", out_dir / "LICENSE")
+        (out_dir / "README.md").write_text(
+            build_mlx_readme(variant_repo, args.base_hf_repo, bits), encoding="utf-8"
+        )
+
+        size_gb = sum(f.stat().st_size for f in out_dir.rglob("*") if f.is_file()) / (1024**3)
+        print(f"[MLX {bits}-bit] Exported to {out_dir} ({size_gb:.2f} GB)")
+
+        if args.upload:
+            api = HfApi()
+            api.create_repo(repo_id=variant_repo, repo_type="model", private=args.private, exist_ok=True)
+            api.upload_folder(
+                folder_path=str(out_dir),
+                repo_id=variant_repo,
+                repo_type="model",
+                commit_message=f"Upload Apple Silicon MLX {bits}-bit variant",
+            )
+            print(f"Published: https://huggingface.co/{variant_repo}")
+
+
+if __name__ == "__main__":
+    main()

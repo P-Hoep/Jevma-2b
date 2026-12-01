@@ -350,10 +350,22 @@ model-index:
 - [ ] **6.2 Run official JevBench (`fstandhartinger/jevbench`) against `serve.py`**
   - _Notes:_ _Pending — record strict (`tol=0.05`) and relaxed (`tol=0.10`) scores, all 7 metamorphic dimension deltas (Phase 2 vs Phase 3), and archive JSON under `reports/jevbench/`._
 
-### Phase 7: Documentation & Hugging Face Publishing
+### Phase 7: Documentation, Pruning/Quantization & Hugging Face Publishing
 - [ ] **7.1 Finalize `docs/TRAINING_LOG.md` & HF Model Card (`artifacts/jevma-4-E2B-it/README.md`)**
   - _Notes:_ _Pending — populate YAML `model-index` values, benchmark tables, latency/VRAM specs, and license/attribution checks._
-- [ ] **7.2 Publish to Hugging Face (`p-hoep/jevma-4-E2B-it`) via `scripts/publish_hf.py`**
-  - _Notes:_ _Pending — record commit URL and verify all required files (`decision_head.safetensors`, `decision_head_config.json`, `jevmma.py`, `handler.py`, `README.md`, `LICENSE`) are present._
-- [ ] **7.3 Clean-runtime download & inference verification**
-  - _Notes:_ _Pending — confirm `Jevmma.from_pretrained("p-hoep/jevma-4-E2B-it")` works in a fresh runtime, probabilities sum to 1.0, dynamic masking passes for 2/4/10 choices, and HF Model Card / `base_model` tree renders cleanly._
+- [ ] **7.2 Prune vision/audio towers & `lm_head`, quantize CUDA variants (`bf16`, `8-bit`, `4-bit`) & publish (`scripts/prune_and_quantize.py`)**
+  - _Notes:_ _Pending — run Cell 9 in Colab (`scripts/prune_and_quantize.py --upload`) to strip unused multimodal towers + `lm_head`, verify `<1e-3` parity, log before/after disk sizes, and publish `p-hoep/jevma-4-E2B-it`, `p-hoep/jevma-4-E2B-it-4bit`, and `p-hoep/jevma-4-E2B-it-8bit`._
+- [ ] **7.3 Export & publish Apple Silicon Mac MLX variants (`scripts/export_mlx_mac.py`)**
+  - _Notes:_ _Pending — run locally on Apple Silicon Mac (`python3 scripts/export_mlx_mac.py --source p-hoep/jevma-4-E2B-it --bits 4 8 --upload`) once `p-hoep/jevma-4-E2B-it` is published to create `p-hoep/jevma-4-E2B-it-MLX-4bit` and `p-hoep/jevma-4-E2B-it-MLX-8bit` (with `hf_bundle/jevmma_mlx.py` + unquantized `float32` `decision_head.safetensors`). Log Mac Metal latency (ms) and memory footprint._
+- [ ] **7.4 Clean-runtime download & inference verification (CUDA + Mac MLX)**
+  - _Notes:_ _Pending — confirm `Jevmma.from_pretrained("p-hoep/jevma-4-E2B-it")`, `p-hoep/jevma-4-E2B-it-4bit`, and `JevmmaMLX.from_pretrained("p-hoep/jevma-4-E2B-it-MLX-4bit")` work cleanly, probabilities sum to 1.0, dynamic masking passes for 2/4/10 choices, and HF Model Cards / `base_model` tree render cleanly._
+
+### Phase 8 (Optional Future Extension): Vision-Jev Computer-Use Variant (`p-hoep/jevma-4-E2B-it-vision`)
+> Only start after the text-only `p-hoep/jevma-4-E2B-it` release is trained, benchmarked on JevBench, and published. Leverages `google/gemma-4-E2B-it`'s native vision encoder (keeping the unpruned multimodal backbone + the already-trained `float32` `DecisionHead`).
+
+- [ ] **8.1 Curate & distill 15k–100k multimodal computer-use decision samples**
+  - _Notes:_ _Optional — source `(screenshot, goal, 2–10 candidate actions)` from `OS-Copilot/OS-Atlas-data`, `osunlp/Multimodal-Mind2Web`, `AndroidControl`, `agentsea/wave-ui`, and `ScreenSpot`. Format via Set-of-Mark (`[A]`–`[J]` UI overlays) and binary (`noul`) success/safety gates. Distill calibrated soft probability targets using a multimodal teacher (e.g., Gemini Flash) and mix in 20–30% text replay from `SargeDev/jev-distill-corpus-v3` to preserve text JevBench accuracy._
+- [ ] **8.2 Fine-tune unpruned `Gemma4ForConditionalGeneration` + `DecisionHead` with `pixel_values`**
+  - _Notes:_ _Optional — initialize from the trained text `jevma-4-E2B-it` LoRA + `decision_head.safetensors`, route `pixel_values` + `input_ids` through the full multimodal model (extracting the last non-pad text hidden state), and run Phase 3 metamorphic consistency across option permutations + minor image crops/augmentations._
+- [ ] **8.3 Benchmark & publish `p-hoep/jevma-4-E2B-it-vision` (CUDA + Mac MLX)**
+  - _Notes:_ _Optional — evaluate GUI action selection accuracy, calibration ECE, single-pass screenshot latency (~30–50 ms target), and text JevBench retention before publishing to Hugging Face._
