@@ -82,25 +82,32 @@ class Jevmma:
             tokenizer.pad_token = tokenizer.eos_token
 
         cfg = AutoConfig.from_pretrained(model_id_or_path)
-        is_multimodal = getattr(cfg, "model_type", "").startswith("gemma4") or hasattr(cfg, "text_config")
-        if is_multimodal:
+        model_type = getattr(cfg, "model_type", "")
+        archs = getattr(cfg, "architectures", None) or []
+        if model_type == "gemma4_text" or any(a.endswith("TextModel") for a in archs):
+            from transformers import AutoModel
+
+            backbone = AutoModel.from_pretrained(
+                model_id_or_path, dtype=torch_dtype, device_map=device_map
+            )
+        elif model_type.startswith("gemma4") or hasattr(cfg, "text_config"):
             try:
                 from transformers import AutoModelForMultimodalLM
 
                 backbone = AutoModelForMultimodalLM.from_pretrained(
-                    model_id_or_path, torch_dtype=torch_dtype, device_map=device_map
+                    model_id_or_path, dtype=torch_dtype, device_map=device_map
                 )
             except ImportError:
                 from transformers import AutoModelForImageTextToText
 
                 backbone = AutoModelForImageTextToText.from_pretrained(
-                    model_id_or_path, torch_dtype=torch_dtype, device_map=device_map
+                    model_id_or_path, dtype=torch_dtype, device_map=device_map
                 )
         else:
             from transformers import AutoModelForCausalLM
 
             backbone = AutoModelForCausalLM.from_pretrained(
-                model_id_or_path, torch_dtype=torch_dtype, device_map=device_map
+                model_id_or_path, dtype=torch_dtype, device_map=device_map
             )
 
         local_dir = Path(model_id_or_path)
@@ -143,11 +150,20 @@ class Jevmma:
             out = self.backbone(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
-                output_hidden_states=True,
                 use_cache=False,
                 return_dict=True,
             )
-            hidden = out.hidden_states[-1]
+            if hasattr(out, "last_hidden_state") and out.last_hidden_state is not None:
+                hidden = out.last_hidden_state
+            else:
+                out = self.backbone(
+                    input_ids=input_ids,
+                    attention_mask=attention_mask,
+                    output_hidden_states=True,
+                    use_cache=False,
+                    return_dict=True,
+                )
+                hidden = out.hidden_states[-1]
 
         batch_size, seq_len = attention_mask.shape
         positions = torch.arange(seq_len, device=attention_mask.device).unsqueeze(0).expand(batch_size, -1)

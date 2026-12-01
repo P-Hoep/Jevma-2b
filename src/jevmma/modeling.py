@@ -161,7 +161,14 @@ def load_backbone(
     if attn_implementation is not None:
         kwargs["attn_implementation"] = attn_implementation
 
-    is_multimodal = getattr(cfg, "model_type", "").startswith("gemma4") or hasattr(cfg, "text_config")
+    model_type = getattr(cfg, "model_type", "")
+    archs = getattr(cfg, "architectures", None) or []
+    if model_type == "gemma4_text" or any(a.endswith("TextModel") for a in archs):
+        from transformers import AutoModel
+
+        return AutoModel.from_pretrained(model_id_or_path, **kwargs)
+
+    is_multimodal = model_type.startswith("gemma4") or hasattr(cfg, "text_config")
     if is_multimodal:
         try:
             from transformers import AutoModelForMultimodalLM
@@ -224,11 +231,20 @@ def extract_last_token_hidden_state(
         outputs = backbone(
             input_ids=input_ids,
             attention_mask=attention_mask,
-            output_hidden_states=True,
             use_cache=False,
             return_dict=True,
         )
-        hidden = outputs.hidden_states[-1]
+        if hasattr(outputs, "last_hidden_state") and outputs.last_hidden_state is not None:
+            hidden = outputs.last_hidden_state
+        else:
+            outputs = backbone(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                output_hidden_states=True,
+                use_cache=False,
+                return_dict=True,
+            )
+            hidden = outputs.hidden_states[-1]
 
     # Gather last non-padding token index per batch row (works for both left and right padding).
     batch_size, seq_len = attention_mask.shape
