@@ -22,6 +22,7 @@ from jevmma.modeling import (
     load_backbone,
     resolve_hidden_size,
 )
+from jevmma.tracking import finish_wandb, init_wandb, log_metrics
 
 
 @torch.no_grad()
@@ -58,6 +59,7 @@ def main() -> None:
     parser.add_argument("--max-samples", type=int, default=None, help="Override max_samples for smoke tests")
     parser.add_argument("--max-steps", type=int, default=None, help="Override max_steps for smoke tests")
     parser.add_argument("--output-dir", type=str, default=None)
+    parser.add_argument("--no-wandb", action="store_true")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
@@ -67,6 +69,13 @@ def main() -> None:
         cfg["max_steps"] = args.max_steps
     if args.output_dir is not None:
         cfg["output_dir"] = args.output_dir
+
+    wb_run = init_wandb(
+        project=cfg.get("wandb_project"),
+        run_name="phase1-head-warmup",
+        config=cfg,
+        enabled=not args.no_wandb,
+    )
 
     torch.manual_seed(cfg["seed"])
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -149,12 +158,20 @@ def main() -> None:
                 optimizer.zero_grad()
 
             global_step += 1
+            step_kl = loss.item() * grad_accum
             pbar.update(1)
-            pbar.set_postfix(kl=f"{loss.item() * grad_accum:.4f}")
+            pbar.set_postfix(kl=f"{step_kl:.4f}")
+            if global_step % 10 == 0:
+                log_metrics(
+                    wb_run,
+                    {"train/kl_loss": step_kl, "train/lr": scheduler.get_last_lr()[0]},
+                    step=global_step,
+                )
 
             if global_step % cfg["eval_every"] == 0 or global_step == max_steps:
                 metrics = evaluate(backbone, head, val_loader, device)
                 print(f"\n[Step {global_step}] val_metrics={metrics}")
+                log_metrics(wb_run, {f"val/{k}": v for k, v in metrics.items()}, step=global_step)
                 if metrics["val_kl_loss"] < best_val_kl:
                     best_val_kl = metrics["val_kl_loss"]
                     head.save_pretrained(out_dir / "best")
@@ -167,6 +184,7 @@ def main() -> None:
 
     pbar.close()
     head.save_pretrained(out_dir / "final")
+    finish_wandb(wb_run)
     print(f"Phase 1 complete. Best val KL: {best_val_kl:.4f} saved to {out_dir / 'best'}")
 
 

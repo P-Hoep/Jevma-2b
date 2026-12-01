@@ -24,6 +24,7 @@ from jevmma.modeling import (
     load_backbone,
     resolve_hidden_size,
 )
+from jevmma.tracking import finish_wandb, init_wandb, log_metrics
 
 
 @torch.no_grad()
@@ -73,6 +74,7 @@ def main() -> None:
     parser.add_argument("--max-samples", type=int, default=None)
     parser.add_argument("--output-dir", type=str, default=None)
     parser.add_argument("--init-head-dir", type=str, default=None)
+    parser.add_argument("--no-wandb", action="store_true")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
@@ -82,6 +84,13 @@ def main() -> None:
         cfg["output_dir"] = args.output_dir
     if args.init_head_dir is not None:
         cfg["init_head_dir"] = args.init_head_dir
+
+    wb_run = init_wandb(
+        project=cfg.get("wandb_project"),
+        run_name="phase2-qlora-joint",
+        config=cfg,
+        enabled=not args.no_wandb,
+    )
 
     torch.manual_seed(cfg["seed"])
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -185,11 +194,25 @@ def main() -> None:
                 scheduler.step()
                 optimizer.zero_grad()
                 optim_step += 1
-                pbar.set_postfix(kl=f"{loss.item() * grad_accum:.4f}", step=optim_step)
+                step_kl = loss.item() * grad_accum
+                pbar.set_postfix(kl=f"{step_kl:.4f}", step=optim_step)
+                if optim_step % 10 == 0:
+                    lrs = scheduler.get_last_lr()
+                    log_metrics(
+                        wb_run,
+                        {
+                            "train/kl_loss": step_kl,
+                            "train/lora_lr": lrs[0],
+                            "train/head_lr": lrs[1] if len(lrs) > 1 else lrs[0],
+                            "train/epoch": epoch + step_idx / max(len(train_loader), 1),
+                        },
+                        step=optim_step,
+                    )
 
                 if optim_step % cfg["eval_every"] == 0:
                     metrics = evaluate(backbone, head, val_loader, device)
                     print(f"\n[Optim Step {optim_step}] val_metrics={metrics}")
+                    log_metrics(wb_run, {f"val/{k}": v for k, v in metrics.items()}, step=optim_step)
                     if metrics["val_kl_loss"] < best_val_kl:
                         best_val_kl = metrics["val_kl_loss"]
                         save_checkpoint(backbone, head, tokenizer, out_dir / "best", cfg.get("hf_backup_repo"))
@@ -200,6 +223,7 @@ def main() -> None:
                     )
 
     save_checkpoint(backbone, head, tokenizer, out_dir / "final", cfg.get("hf_backup_repo"))
+    finish_wandb(wb_run)
     print(f"Phase 2 complete. Best val KL: {best_val_kl:.4f} saved to {out_dir / 'best'}")
 
 

@@ -323,8 +323,8 @@ model-index:
   - _Notes:_ Created `src/jevmma/{modeling,prompting,dataset,losses}.py`, `configs/phase{1_head,2_qlora,3_consistency}.yaml`, `scripts/{train_phase1,train_phase2,train_phase3,merge_and_export,eval_calibration,publish_hf}.py`, `jevmma.py`, `handler.py`, `serve.py`, `README.md`, `LICENSE`, `docs/{MODEL_CARD_TEMPLATE,ARCHITECTURE,TRAINING_LOG}.md`, and `tests/test_jevmma.py`. Verified all Python files compile via `py_compile`.
 - [x] **0.3 Prepare Google Colab and Vast.ai notebooks**
   - _Notes:_ Created `notebooks/train_colab.ipynb` (Drive mount + `SMOKE_TEST` toggle + HF publish) and `notebooks/train_vastai.ipynb` (`/workspace` + `tmux` guidance). Verified both parse as valid `nbformat 4` JSON.
-- [ ] **0.4 Push repository to GitHub & configure HF / W&B secrets**
-  - _Notes:_ _Pending — record GitHub repo URL, confirm `HF_TOKEN` secret is set in Colab/Vast.ai, and note W&B project if enabled._
+- [x] **0.4 Push repository to GitHub & configure HF / W&B secrets**
+  - _Notes:_ Pushed to `https://github.com/P-Hoep/Jevmma-2b` (`main`). Wired W&B tracking (`src/jevmma/tracking.py`) into `train_phase1.py`, `train_phase2.py`, `train_phase3.py`, and both notebooks reading the `WANDB` secret (mapped to `WANDB_API_KEY`) alongside `HF_TOKEN`. User has `WANDB` secret configured; push these W&B updates before running Colab.
 
 ### Phase 1–3: Environment, Dataset & Smoke Test
 - [ ] **1.1 Run unit tests (`pytest -q`) in target GPU environment**

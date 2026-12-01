@@ -16,6 +16,7 @@ from transformers import AutoTokenizer, BitsAndBytesConfig, get_cosine_schedule_
 from jevmma.dataset import MetamorphicPairCollator, MetamorphicPairDataset, load_jev_splits
 from jevmma.losses import masked_kl_distillation_loss, symmetric_kl_consistency_loss
 from jevmma.modeling import DecisionHead, extract_last_token_hidden_state, load_backbone
+from jevmma.tracking import finish_wandb, init_wandb, log_metrics
 
 
 def main() -> None:
@@ -24,6 +25,7 @@ def main() -> None:
     parser.add_argument("--phase2-dir", type=str, default=None)
     parser.add_argument("--output-dir", type=str, default=None)
     parser.add_argument("--max-steps", type=int, default=None)
+    parser.add_argument("--no-wandb", action="store_true")
     args = parser.parse_args()
 
     cfg = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
@@ -33,6 +35,13 @@ def main() -> None:
         cfg["output_dir"] = args.output_dir
     if args.max_steps is not None:
         cfg["max_steps"] = args.max_steps
+
+    wb_run = init_wandb(
+        project=cfg.get("wandb_project"),
+        run_name="phase3-metamorphic-consistency",
+        config=cfg,
+        enabled=not args.no_wandb,
+    )
 
     torch.manual_seed(cfg["seed"])
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -129,6 +138,17 @@ def main() -> None:
             global_step += 1
             pbar.update(1)
             pbar.set_postfix(distill=f"{loss_distill.item():.4f}", cons=f"{loss_cons.item():.4f}")
+            if global_step % 10 == 0:
+                log_metrics(
+                    wb_run,
+                    {
+                        "train/distill_kl": loss_distill.item(),
+                        "train/consistency_kl": loss_cons.item(),
+                        "train/total_loss": loss.item() * grad_accum,
+                        "train/lora_lr": scheduler.get_last_lr()[0],
+                    },
+                    step=global_step,
+                )
 
             if global_step % cfg["save_every"] == 0:
                 step_dir = out_dir / f"step_{global_step}"
@@ -146,6 +166,7 @@ def main() -> None:
     backbone.save_pretrained(final_dir)
     tokenizer.save_pretrained(final_dir)
     head.save_pretrained(final_dir)
+    finish_wandb(wb_run)
     print(f"Phase 3 complete. Saved aligned adapter + head to {final_dir}")
 
 
