@@ -3,7 +3,7 @@ dataset_id: SargeDev/jev-distill-corpus-v3
 init_head_dir: checkpoints/phase1_head/best
 output_dir: checkpoints/phase2_qlora
 max_length: 512
-max_samples: null # full corpus (~741k rows)
+max_samples: 150000 # ~4.5-5 hrs on Colab L4; use phase2_qlora_full741k.yaml for full 741k on Vast.ai/A100
 batch_size: 8
 grad_accum_steps: 4
 lora_lr: 2.0e-4
@@ -11,8 +11,8 @@ head_lr: 5.0e-4
 weight_decay: 0.01
 epochs: 1
 warmup_ratio: 0.03
-eval_every: 2000
-save_every: 5000
+eval_every: 1000
+save_every: 1000
 seed: 42
 lora_r: 16
 lora_alpha: 32

@@ -332,13 +332,13 @@ model-index:
 - [x] **1.2 Verify `google/gemma-4-E2B-it` hidden-state extraction & `SargeDev/jev-distill-corpus-v3` schema**
   - _Notes:_ Verified `google/gemma-4-E2B-it` loads cleanly on Colab (`10.2G` safetensors, 1951 tensors) and `SargeDev/jev-distill-corpus-v3` normalizes cleanly. W&B synced to `https://wandb.ai/spirit-train/jevma-4-E2B-it`.
 - [x] **1.3 Run end-to-end Colab `SMOKE_TEST = True` (Phases 1 → 2 → 3 → Merge)**
-  - _Notes:_ Completed end-to-end on Colab L4 (22 GiB). Phase 1 (50 steps) hit `val_kl_loss=0.3824`, `top1_accuracy=43.4%`, `ece=0.1288`. Fixed Phase 2 `Gemma4ClippableLinear` error via `resolve_lora_target_modules()`, fixed Phase 3 OOM by enabling gradient checkpointing + `batch_size=2, grad_accum_steps=8`, and fixed Colab's pre-installed `torchao==0.10.0` merge conflict via `pip uninstall -y torchao`. Merged `bfloat16` model exported to Drive, `eval_calibration.py` succeeded, and `serve.py` passed `/health` + `/v1/decide` smoke test (returning normalized probabilities). Ready for full training run.
+  - _Notes:_ Completed end-to-end on Colab L4 (22 GiB). Phase 1 (50 steps) hit `val_kl_loss=0.3824`, `top1_accuracy=43.4%`, `ece=0.1288`. Fixed Phase 2 `Gemma4ClippableLinear` error via `resolve_lora_target_modules()`, fixed Phase 3 OOM by enabling gradient checkpointing + `batch_size=2, grad_accum_steps=8`, and fixed Colab's pre-installed `torchao==0.10.0` merge conflict via `pip uninstall -y torchao`. Head-to-head smoke-test benchmark (50 val samples, `scripts/benchmark_vs_base.py`): **Jevma-4-E2B-it** hit **54.0% top-1 accuracy** (vs **6.0%** base Gemma 4 E2B), **100% native structured output** (vs **10%** parseable), **ECE 0.1269**, **68.05 ms p50 / 76.51 ms p95** (vs **77.66 ms p50 / 1092.94 ms p95** base — **14.3x faster p95**). Ready for full training run.
 
 ### Phase 4: Full 3-Stage Training
 - [ ] **4.1 Stage 1 — Frozen-backbone MLP `DecisionHead` warmup (`train_phase1.py`)**
-  - _Notes:_ _Pending — log steps, runtime, hardware, best val KL loss, val top-1 accuracy, ECE, and checkpoint path._
+  - _Notes:_ Configured for Colab L4 (`max_steps=4000`, `max_samples=100000`, `eval_every=500`, `save_every=1000`, ~1 hr). Log final runtime, best val KL, accuracy, ECE, and W&B run URL once done.
 - [ ] **4.2 Stage 2 — QLoRA joint optimization (`train_phase2.py`)**
-  - _Notes:_ _Pending — log platform (Colab vs Vast.ai), corpus size, runtime/cost, best val KL/ECE/OOD accuracy, and checkpoint path._
+  - _Notes:_ Configured for Colab L4 (`max_samples=150000`, `eval_every=1000`, `save_every=1000`, ~4.5–5 hrs; full 741k config archived at `configs/phase2_qlora_full741k.yaml` for Vast.ai/A100). Log final runtime, best val KL/ECE/accuracy, and W&B run URL once done.
 - [ ] **4.3 Stage 3 — Metamorphic cross-format consistency alignment (`train_phase3.py`)**
   - _Notes:_ _Pending — log steps, `lambda_consistency`, distillation vs. consistency loss, and checkpoint path._
 
