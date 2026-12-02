@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import json
 import math
 import os
 import shutil
@@ -167,6 +168,15 @@ def main() -> None:
         del src_backbone
         gc.collect()
         print(f"Saved truncated L{args.keep_layers} base backbone to {base_trunc_dir}")
+
+    # Sanitize serialized config.json so per_layer_config only contains indices < keep_layers
+    cfg_json_path = base_trunc_dir / "config.json"
+    cfg_data = json.loads(cfg_json_path.read_text(encoding="utf-8"))
+    if isinstance(cfg_data.get("per_layer_config"), dict):
+        cfg_data["per_layer_config"] = {
+            k: v for k, v in cfg_data["per_layer_config"].items() if int(k) < args.keep_layers
+        }
+        cfg_json_path.write_text(json.dumps(cfg_data, indent=2) + "\n", encoding="utf-8")
 
     # Load dataset once
     splits = load_jev_splits(args.dataset_id, max_samples=args.max_samples)
