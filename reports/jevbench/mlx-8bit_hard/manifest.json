@@ -1,0 +1,21 @@
+{
+  "adapter": "typesafe",
+  "charged_usd": 0.0,
+  "cost_basis": null,
+  "dataset_hash": "e816e106f562dec75a8da12e69b75e957a4bbd9f6300f1145fc71837327a3c61",
+  "delay_s": 0.0,
+  "endpoint": "http://127.0.0.1:8099",
+  "finished_utc": "2026-12-02T13:15:25.356271+00:00",
+  "key_env_used": true,
+  "n_attempted": 111,
+  "n_planned": 111,
+  "price_input_per_m": 0.0,
+  "price_output_per_m": 0.0,
+  "request_options": {},
+  "requested_model": "p-hoep/jevma-4-E2B-it-MLX-8bit",
+  "resolved_models": [
+    "p-hoep/jevma-4-E2B-it-MLX-8bit"
+  ],
+  "run_label": "p-hoep/jevma-4-E2B-it-MLX-8bit",
+  "started_utc": "2026-12-02T12:51:31.129585+00:00"
+}
