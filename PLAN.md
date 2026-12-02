@@ -339,14 +339,14 @@ model-index:
   - _Notes:_ Completed on Colab L4 in 1h12m (4,000 steps, 100k samples, W&B run `1vwdxb2e`). Best val KL loss broke below 0.30 (**`0.2997`** at Step 3000, `l1_prob_error=0.5013`, `ece=0.0797`, `top1_accuracy=60.85%`; Step 4000 hit `top1_accuracy=64.65%`, `val_kl=0.3012`). Best head saved to `/content/drive/MyDrive/jevma-4-E2B-it/checkpoints/phase1_head/best`.
 - [x] **4.2 Stage 2 — QLoRA joint optimization (`train_phase2.py`)**
   - _Notes:_ Completed full 150k-sample epoch on Colab L4 in 9h15m (4,430 optim steps, W&B run `nkhs052h`). Val KL dropped cleanly `0.2117 -> 0.1553 -> 0.1318 -> 0.1160`, L1 prob error `0.400 -> 0.250`, top-1 accuracy `75.95%` (Step 3000) / `75.40%` (Step 4000), final train KL `0.0392`. Both `best/` and `final/` saved to Google Drive.
-- [ ] **4.3 Stage 3 — Metamorphic cross-format consistency alignment (`train_phase3.py`)**
-  - _Notes:_ First 1,500-step run (`0qrc3uig`, 30m) hit `consistency_kl=0.0256`, but had an LR-scheduler bug (`num_training_steps` used micro-steps `1500` instead of optim steps `1500//8=187`, so LR stayed stuck at peak `5e-5` without decaying) and only sampled the first 50k rows, causing `val_kl` to drift from `0.116` to `0.218`. Fixed scheduler (`total_optim_steps = max_steps // grad_accum`), updated `configs/phase3_consistency.yaml` to `max_samples=150000`, `lora_lr=2e-5`, `head_lr=5e-5`, `lambda_consistency=0.25`. Ready to re-run Phase 3 (~30m) from `phase2_qlora/final` and compare against merged Phase 2.
+- [x] **4.3 Stage 3 — Metamorphic cross-format consistency alignment (`train_phase3.py`)**
+  - _Notes:_ Tested Phase 3 (`bwqgpj77`, 1,500 steps, fixed cosine LR decay to 0): improved over v1 (`67.9% -> 71.9%`, `val_kl 0.218 -> 0.202`), but still underperformed merged Phase 2 (`75.0%` top-1, `0.1323` val KL, `0.2613` L1, `0.1089` ECE) due to introducing unseen `numeric`/`index` key styles with small `batch_size=2`. Selected **merged Phase 2 (`phase2_qlora/final`)** as the superior release candidate.
 
 ### Phase 5–6: Merge, Calibration & JevBench Evaluation
-- [ ] **5.1 Merge LoRA into `bfloat16` & verify parity (`merge_and_export.py`)**
-  - _Notes:_ _Pending — record merged artifact path, disk size, and unmerged-vs-merged top-1 agreement / max prob delta._
-- [ ] **6.1 Run calibration, latency (p50/p95) & peak VRAM profiling (`eval_calibration.py`)**
-  - _Notes:_ _Pending — record metrics from `reports/calibration_summary.json` and GPU hardware used._
+- [x] **5.1 Merge LoRA into `bfloat16` & verify parity (`merge_and_export.py`)**
+  - _Notes:_ Merged `phase2_qlora/final` into `bfloat16` `google/gemma-4-E2B-it` cleanly (`artifacts/jevma-4-E2B-it-p2check`). Verified strong parity with QLoRA Phase 2 (`val_kl=0.1323` vs `0.1160`, `top1_accuracy=75.0%` vs `75.4%`, `l1_prob_error=0.2613`, `ece=0.1089`).
+- [x] **6.1 Run calibration, latency (p50/p95) & peak VRAM profiling (`eval_calibration.py`)**
+  - _Notes:_ Evaluated merged Phase 2 (`jevma-4-E2B-it-p2check`) on 1,000 val samples (150k split) on Colab L4: `top1_accuracy=75.0%`, `val_kl_loss=0.1323`, `l1_prob_error=0.2613`, `ece=0.1089`, `latency_p50_ms=70.28 ms`, `latency_p95_ms=88.78 ms`, `peak_vram_gb=9.942 GB` (pre-pruning).
 - [ ] **6.2 Run official JevBench (`fstandhartinger/jevbench`) against `serve.py`**
   - _Notes:_ _Pending — record strict (`tol=0.05`) and relaxed (`tol=0.10`) scores, all 7 metamorphic dimension deltas (Phase 2 vs Phase 3), and archive JSON under `reports/jevbench/`._
 

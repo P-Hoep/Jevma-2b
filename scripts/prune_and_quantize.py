@@ -126,7 +126,8 @@ def main() -> None:
         raise ValueError("Could not locate inner language_model to prune.")
 
     # Quick parity check reference output before freeing full_backbone
-    full_head = DecisionHead.from_pretrained(merged_dir, device=next(full_backbone.parameters()).device)
+    full_backbone.eval()
+    full_head = DecisionHead.from_pretrained(merged_dir, device=next(full_backbone.parameters()).device).eval()
     full_model = JevmmaModel(full_backbone, full_head, tokenizer)
     parity_ctx = "API latency spiked from 25ms to 900ms during peak checkout traffic."
     parity_choices = ["Auto-scale compute nodes", "Ignore latency", "Shut down checkout"]
