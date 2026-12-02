@@ -347,8 +347,8 @@ model-index:
   - _Notes:_ Merged `phase2_qlora/final` into `bfloat16` `google/gemma-4-E2B-it` cleanly (`artifacts/jevma-4-E2B-it-p2check`). Verified strong parity with QLoRA Phase 2 (`val_kl=0.1323` vs `0.1160`, `top1_accuracy=75.0%` vs `75.4%`, `l1_prob_error=0.2613`, `ece=0.1089`).
 - [x] **6.1 Run calibration, latency (p50/p95) & peak VRAM profiling (`eval_calibration.py`)**
   - _Notes:_ Evaluated merged Phase 2 (`jevma-4-E2B-it-p2check`) on 1,000 val samples (150k split) on Colab L4: `top1_accuracy=75.0%`, `val_kl_loss=0.1323`, `l1_prob_error=0.2613`, `ece=0.1089`, `latency_p50_ms=70.28 ms`, `latency_p95_ms=88.78 ms`, `peak_vram_gb=9.942 GB` (pre-pruning).
-- [ ] **6.2 Run official JevBench (`fstandhartinger/jevbench`) against `serve.py`**
-  - _Notes:_ _Pending — record strict (`tol=0.05`) and relaxed (`tol=0.10`) scores, all 7 metamorphic dimension deltas (Phase 2 vs Phase 3), and archive JSON under `reports/jevbench/`._
+- [x] **6.2 Run official JevBench (`fstandhartinger/jevbench`) against `serve.py`**
+  - _Notes:_ Completed all 693 public trials across `pruned-bf16`, `pruned-8bit`, and `pruned-4bit` (`0` failures, `100.0%` strict schema validity). Results: `pruned-bf16` (`easy 100.0%`, `original 81.94% / ECE 0.0988 / 77.8% paraphrase`, `hard 41.44%`, `73 ms` p50); `pruned-8bit` (`easy 97.92%`, `original 81.94% / ECE 0.0709`, `hard 41.44%`, `323 ms` p50); `pruned-4bit` (`easy 100.0%`, `original 77.78% / ECE 0.1371 / 77.8% paraphrase`, `hard 36.04%`, `118 ms` p50). Full JSON reports saved on Drive under `reports/jevbench/`.
 
 ### Phase 7: Documentation, Pruning/Quantization & Hugging Face Publishing
 - [x] **7.1 Finalize `docs/TRAINING_LOG.md` & HF Model Card (`artifacts/jevma-4-E2B-it/README.md`)**

@@ -30,30 +30,51 @@ model-index:
           type: text-classification
           name: Probabilistic Decision Making
         dataset:
-          name: jev-distill-corpus-v3 (Held-out Validation, 1,000 samples)
-          type: SargeDev/jev-distill-corpus-v3
+          name: JevBench Public (original, 72 tasks)
+          type: jevbench-public-original
         metrics:
-          - name: Top-1 Accuracy
+          - name: Accuracy
             type: accuracy
-            value: 0.75
-          - name: Validation KL Divergence
-            type: kl_divergence
-            value: 0.1323
+            value: 0.8194
           - name: Expected Calibration Error (ECE)
             type: ece
-            value: 0.1089
+            value: 0.0988
+          - name: Brier Score
+            type: brier
+            value: 0.2788
+      - task:
+          type: text-classification
+          name: Probabilistic Decision Making
+        dataset:
+          name: JevBench Public (easy, 48 tasks)
+          type: jevbench-public-easy
+        metrics:
+          - name: Accuracy
+            type: accuracy
+            value: 1.0
+      - task:
+          type: text-classification
+          name: Probabilistic Decision Making
+        dataset:
+          name: JevBench Public (hard, 111 tasks)
+          type: jevbench-public-hard
+        metrics:
+          - name: Accuracy
+            type: accuracy
+            value: 0.4144
 ---
 
 # Jevma-4-E2B-it — Single-Pass Probabilistic Decision Model on Gemma 4 E2B
 
 `p-hoep/jevma-4-E2B-it` is a lightweight, single-pass **Jev (System 1) probabilistic decision model** built by modifying [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) with a calibrated 2-layer `float32` MLP `DecisionHead` and stripping out unused multimodal (vision/audio) towers and the vocabulary `lm_head`.
 
-Instead of autoregressive token-by-token generation (which incurs high tail latency and frequent formatting failures), **Jevma-4-E2B-it** runs a **single forward pass** through the 35-layer `Gemma4TextModel` decoder (`hidden_size = 1536`) and produces a normalized, calibrated probability distribution across **2 to 10 candidate options** in **~70 ms** on a Colab L4 GPU (**13.6× faster p95 tail latency** than autoregressive `google/gemma-4-E2B-it`).
+Instead of autoregressive token-by-token generation (which incurs high tail latency and frequent formatting failures), **Jevma-4-E2B-it** runs a **single forward pass** through the 35-layer `Gemma4TextModel` decoder (`hidden_size = 1536`) and produces a normalized, calibrated probability distribution across **2 to 10 candidate options** in **~69–73 ms** on a Colab L4 GPU (**13.6× faster p95 tail latency** than autoregressive `google/gemma-4-E2B-it`).
 
 ---
 
 ## Key Characteristics
-- **Single Forward Pass Execution:** ~69–70 ms median latency on L4 (13.6× faster p95 than autoregressive Gemma 4 E2B), with zero sampling variance.
+- **Official JevBench Scores (`pruned-bf16`):** **100.00%** on `easy` (48/48), **81.94%** on `original` (`0.0988` ECE, `77.8%` paraphrase consistency), **41.44%** on `hard` (111/111), with **100.0% strict schema validity** across all 231 public tasks.
+- **Single Forward Pass Execution:** ~69–73 ms median latency on L4 (13.6× faster p95 than autoregressive Gemma 4 E2B), with zero sampling variance.
 - **100% Structured Output Guarantee:** Dynamic logit masking across 2–10 options eliminates JSON/regex parsing failures (vs. 10% parseable rate on base Gemma 4 E2B).
 - **Text-Only Pruned Architecture:** Stripped 1,411 unused vision/audio/`lm_head` tensors (`1,951 → 540` tensors) with **0.000000** verified probability parity diff.
 - **Native Precision:** Pruned `bfloat16` `Gemma4TextModel` backbone + unquantized `float32` `DecisionHead` (`decision_head.safetensors`).
@@ -61,30 +82,39 @@ Instead of autoregressive token-by-token generation (which incurs high tail late
 
 ---
 
-## Model Family
+## Model Family & Quantization Comparison
 
-| Variant | Repository | Format | Disk Size | Recommended Use Case |
-| :--- | :--- | :--- | :---: | :--- |
-| **Flagship (Pruned `bf16`)** | [`p-hoep/jevma-4-E2B-it`](https://huggingface.co/p-hoep/jevma-4-E2B-it) | Pruned `Gemma4TextModel` (`bf16`) + `fp32` head | 8.65 GB | Production microservices, servers, highest fidelity |
-| **8-bit Quantized** | [`p-hoep/jevma-4-E2B-it-8bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-8bit) | Pruned INT8 (`bitsandbytes`) + `fp32` head | 6.91 GB | CUDA workstations balancing memory and fidelity |
-| **4-bit Quantized** | [`p-hoep/jevma-4-E2B-it-4bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-4bit) | Pruned NF4 (`bitsandbytes`) + `fp32` head | 6.06 GB | Low-VRAM CUDA GPUs |
-| **Apple Silicon MLX** | `p-hoep/jevma-4-E2B-it-MLX-4bit` / `-8bit` | Native MLX Metal + `fp32` head | — | Local macOS (M1/M2/M3/M4) agents |
+All variants share the exact same pruned `Gemma4TextModel` architecture (`540` tensors) and keep `decision_head.safetensors` in full **`float32`** to preserve probability calibration.
+
+| Variant | Repository | Disk Size | Peak VRAM (L4) | Val Top-1 (1k) | Val KL (↓) | Val L1 (↓) | Val ECE (↓) | p50 Latency | Recommended Use Case |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Pruned `bf16` (Flagship)** | [`p-hoep/jevma-4-E2B-it`](https://huggingface.co/p-hoep/jevma-4-E2B-it) | 8.65 GB | 9.05 GB | **75.00%** | 0.1323 | 0.2613 | 0.1089 | **68.93 ms** | Fastest CUDA latency & highest top-1 accuracy |
+| **Pruned `8-bit` (INT8)** | [`p-hoep/jevma-4-E2B-it-8bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-8bit) | 6.91 GB | 7.50 GB | 74.50% | 0.1341 | 0.2640 | 0.1067 | 318.33 ms | Matches `bf16` on JevBench `original`/`hard` with best JevBench ECE (`0.0709`) |
+| **Pruned `4-bit` (NF4)** | [`p-hoep/jevma-4-E2B-it-4bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-4bit) | **6.06 GB** | **6.46 GB** | 73.40% | **0.1197** | **0.2473** | **0.1038** | 113.10 ms | Lowest VRAM & best held-out distillation KL/ECE |
+| **Apple Silicon MLX** | `p-hoep/jevma-4-E2B-it-MLX-4bit` / `-8bit` | — | — | — | — | — | — | — | Native macOS (M1/M2/M3/M4) Metal GPU inference |
 
 ---
 
-## Benchmarks
+## Official Benchmarks
 
-### 1. Held-Out Validation Set (`SargeDev/jev-distill-corpus-v3`, 1,000 samples, Colab L4)
-| Metric | Value |
-| :--- | :---: |
-| **Top-1 Accuracy** | **75.00%** |
-| **Validation KL Divergence** | **0.1323** |
-| **L1 Probability Error** | **0.2613** |
-| **Expected Calibration Error (ECE)** | **0.1089** |
-| **Median Latency (p50)** | **70.28 ms** |
-| **Tail Latency (p95)** | **88.78 ms** |
+### 1. Official JevBench Public Suite ([`fstandhartinger/jevbench`](https://github.com/fstandhartinger/jevbench), `typesafe` `/v1/systemone` adapter, Colab L4)
+
+All 693 trials across all 3 variants completed with **0 failures** and **100.0% strict schema validity**.
+
+| Variant / Split | Tasks | Accuracy | Brier (↓) | ECE (↓) | Strict Valid | Paraphrase | p50 Latency |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`pruned-bf16` / `easy`** | 48 | **100.00%** | **0.0534** | 0.1285 | 100.0% | — | **73.31 ms** |
+| **`pruned-bf16` / `original`** | 72 | **81.94%** | **0.2788** | 0.0988 | 100.0% | **77.8%** | **72.98 ms** |
+| **`pruned-bf16` / `hard`** | 111 | **41.44%** | 0.7299 | 0.1696 | 100.0% | — | **88.82 ms** |
+| **`pruned-8bit` / `easy`** | 48 | 97.92% | 0.0561 | **0.1150** | 100.0% | — | 328.07 ms |
+| **`pruned-8bit` / `original`** | 72 | **81.94%** | 0.2822 | **0.0709** | 100.0% | 75.0% | 322.81 ms |
+| **`pruned-8bit` / `hard`** | 111 | **41.44%** | **0.7219** | **0.1608** | 100.0% | — | 346.76 ms |
+| **`pruned-4bit` / `easy`** | 48 | **100.00%** | 0.0574 | 0.1438 | 100.0% | — | 119.02 ms |
+| **`pruned-4bit` / `original`** | 72 | 77.78% | 0.3317 | 0.1371 | 100.0% | **77.8%** | 117.78 ms |
+| **`pruned-4bit` / `hard`** | 111 | 36.04% | 0.7566 | 0.2025 | 100.0% | — | 136.08 ms |
 
 ### 2. Head-to-Head vs. Base `google/gemma-4-E2B-it` (50 held-out samples, Colab L4)
+
 | Metric | Base `google/gemma-4-E2B-it` (Autoregressive) | `p-hoep/jevma-4-E2B-it` (Single-Pass) |
 | :--- | :---: | :---: |
 | **Top-1 Accuracy** | 6.00% | **70.00%** (**11.7× higher**) |
@@ -125,7 +155,7 @@ python serve.py --model p-hoep/jevma-4-E2B-it --port 8000
 ```
 Endpoints:
 - `POST /v1/decide` — Direct decision endpoint returning calibrated probabilities.
-- `POST /v1/systemone` — Official JevBench / BenchmarkHeaven evaluation protocol.
+- `POST /v1/systemone` — Official JevBench / TypeSafe native evaluation protocol (`noul`, `choice`, `score`).
 - `POST /v1/chat/completions` — OpenAI-compatible drop-in proxy.
 
 ---
