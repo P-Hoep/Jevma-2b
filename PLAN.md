@@ -381,5 +381,5 @@ model-index:
   - _Notes:_ _Optional — replace dequant-heavy `bitsandbytes` with native FP8 Tensor Cores (Ada/Hopper), AWQ+Marlin fused 4-bit kernels, or TensorRT/ONNX static single-pass export (target: ~20–30 ms on CUDA)._
 - [ ] **9.3 v2 Full 741k-corpus training & `alpha`-only Phase 3 consistency alignment**
   - _Notes:_ _Optional — run `configs/phase2_qlora_full741k.yaml` on Vast.ai (1× RTX 4090/A100, ~$4–$6) across all 741k samples, then run Phase 3 consistency keeping `alpha` key style with larger effective batch size to push JevBench `original` toward 88–92%+ and `hard` past 50%._
-- [ ] **9.4 Early-exit / layer-truncated variant (e.g., 24 of 35 layers)**
-  - _Notes:_ _Optional — prune the top 10–11 decoder layers and run a short Phase 2 QLoRA recovery pass to cut single-pass latency and VRAM by ~30% with minimal accuracy drop._
+- [x] **9.4 Early-exit / layer-truncated variant (e.g., 25 of 35 layers)**
+  - _Notes:_ Completed overnight on Colab L4 (`scripts/train_early_exit.py --keep-layers 25 --max-samples 100000`, ending cleanly on `full_attention` layer 24 with `num_kv_shared_layers=10` and sliced PLE tables). Official JevBench results: **`easy 100.0%`** (`Brier 0.0116`, `ECE 0.0421`, **`52.23 ms`** p50 — **29% faster** than L35's `73.31 ms`!), **`original 73.61%`** (`Brier 0.3040`, `ECE 0.1265`, `69.4%` paraphrase, **`53.10 ms`** p50), **`hard 36.94%`** (`Brier 0.7268` — beating L35's `0.7299`, **`62.27 ms`** p50 — **30% faster**!). Artifact saved on Drive at `artifacts/jevma-4-E2B-it-L25`, ready to publish to `p-hoep/jevma-4-E2B-it-L25`.
