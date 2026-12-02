@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import logging
 import shutil
 import time
 from pathlib import Path
@@ -191,8 +192,10 @@ def main() -> None:
     parser.add_argument("--skip-fp16", action="store_true")
     args = parser.parse_args()
 
-    import onnx
-    from onnxruntime.quantization import QuantType, quantize_dynamic
+    # Silence noisy graph-optimization INFO logs in Colab/terminal output
+    for logger_name in ("onnx_ir", "onnxscript", "torch.onnx"):
+        logging.getLogger(logger_name).setLevel(logging.WARNING)
+
     from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
 
     out_root = Path(args.out_root)
@@ -263,7 +266,7 @@ def main() -> None:
             "attention_mask": {0: "batch_size", 1: "seq_len"},
             "logits": {0: "batch_size"},
         },
-        opset_version=17,
+        opset_version=18,
         do_constant_folding=True,
     )
     print(f"Exported base FP16 ONNX ({dir_size_gb(fp16_staging_dir):.2f} GB)")
@@ -274,6 +277,7 @@ def main() -> None:
         torch.cuda.empty_cache()
 
     results = {}
+    summary_path = out_root / "browser_quants_summary.json"
 
     # 3. Quantize to Q4F16 WebGPU (MatMul -> 4-bit, keeping DecisionHead out_proj unquantized!)
     print(f"\n[1/3] Quantizing to Browser WebGPU Q4F16 -> {q4_dir}...")
@@ -291,21 +295,28 @@ def main() -> None:
     tokenizer.save_pretrained(q4_dir)
     (q4_dir / "demo_browser.html").write_text(BROWSER_DEMO_HTML, encoding="utf-8")
     results["onnx_q4_webgpu"] = benchmark_onnx_model(q4_onnx, tokenizer, test_cases, ref_probs)
+    summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print("  Q4 WebGPU result:", results["onnx_q4_webgpu"])
 
-    # 4. Quantize to Dynamic INT8 (Q8) for fast CPU / WASM
+    # 4. Quantize to Weight-Only Q8F16 (WebGPU + CPU compatible on FP16 graphs)
     if not args.skip_q8:
-        print(f"\n[2/3] Quantizing to Dynamic INT8 (Q8) -> {q8_dir}...")
+        print(f"\n[2/3] Quantizing to Weight-Only Q8F16 -> {q8_dir}...")
         q8_dir.mkdir(parents=True, exist_ok=True)
         q8_onnx = q8_dir / "model.onnx"
-        quantize_dynamic(
-            model_input=str(fp16_onnx),
-            model_output=str(q8_onnx),
-            weight_type=QuantType.QInt8,
-            use_external_data_format=True,
+        q8_quantizer = MatMulNBitsQuantizer(
+            model=str(fp16_onnx),
+            bits=8,
+            block_size=32,
+            is_symmetric=True,
+            accuracy_level=4,
+            nodes_to_exclude=["out_proj"],
         )
+        q8_quantizer.process()
+        q8_quantizer.model.save_model_to_file(str(q8_onnx), use_external_data_format=True)
         tokenizer.save_pretrained(q8_dir)
+        (q8_dir / "demo_browser.html").write_text(BROWSER_DEMO_HTML, encoding="utf-8")
         results["onnx_q8"] = benchmark_onnx_model(q8_onnx, tokenizer, test_cases, ref_probs)
+        summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         print("  Q8 result:", results["onnx_q8"])
 
     # 5. Copy FP16 ONNX directly to Drive (already exported in FP16!)
@@ -315,12 +326,12 @@ def main() -> None:
         shutil.copytree(fp16_staging_dir, fp16_dir)
         tokenizer.save_pretrained(fp16_dir)
         results["onnx_fp16"] = benchmark_onnx_model(fp16_dir / "model.onnx", tokenizer, test_cases, ref_probs)
+        summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         print("  FP16 result:", results["onnx_fp16"])
 
     # Clean up temporary local /tmp staging
     shutil.rmtree(fp16_staging_dir, ignore_errors=True)
 
-    summary_path = out_root / "browser_quants_summary.json"
     summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
 
     print("\n" + "=" * 86)
