@@ -84,6 +84,7 @@ def main() -> None:
     max_steps = int(cfg["max_steps"])
     grad_accum = int(cfg["grad_accum_steps"])
     lam = float(cfg["lambda_consistency"])
+    total_optim_steps = max(max_steps // grad_accum, 1)
 
     optimizer = torch.optim.AdamW(
         [
@@ -94,8 +95,8 @@ def main() -> None:
     )
     scheduler = get_cosine_schedule_with_warmup(
         optimizer,
-        num_warmup_steps=int(max_steps * cfg["warmup_ratio"]),
-        num_training_steps=max_steps,
+        num_warmup_steps=int(total_optim_steps * cfg["warmup_ratio"]),
+        num_training_steps=total_optim_steps,
     )
 
     backbone.train()

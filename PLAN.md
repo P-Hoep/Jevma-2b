@@ -335,12 +335,12 @@ model-index:
   - _Notes:_ Completed end-to-end on Colab L4 (22 GiB). Phase 1 (50 steps) hit `val_kl_loss=0.3824`, `top1_accuracy=43.4%`, `ece=0.1288`. Fixed Phase 2 `Gemma4ClippableLinear` error via `resolve_lora_target_modules()`, fixed Phase 3 OOM by enabling gradient checkpointing + `batch_size=2, grad_accum_steps=8`, and fixed Colab's pre-installed `torchao==0.10.0` merge conflict via `pip uninstall -y torchao`. Head-to-head smoke-test benchmark (50 val samples, `scripts/benchmark_vs_base.py`): **Jevma-4-E2B-it** hit **54.0% top-1 accuracy** (vs **6.0%** base Gemma 4 E2B), **100% native structured output** (vs **10%** parseable), **ECE 0.1269**, **68.05 ms p50 / 76.51 ms p95** (vs **77.66 ms p50 / 1092.94 ms p95** base — **14.3x faster p95**). Ready for full training run.
 
 ### Phase 4: Full 3-Stage Training
-- [ ] **4.1 Stage 1 — Frozen-backbone MLP `DecisionHead` warmup (`train_phase1.py`)**
-  - _Notes:_ Configured for Colab L4 (`max_steps=4000`, `max_samples=100000`, `eval_every=500`, `save_every=1000`, ~1 hr). Log final runtime, best val KL, accuracy, ECE, and W&B run URL once done.
-- [ ] **4.2 Stage 2 — QLoRA joint optimization (`train_phase2.py`)**
-  - _Notes:_ Configured for Colab L4 (`max_samples=150000`, `eval_every=1000`, `save_every=1000`, ~4.5–5 hrs; full 741k config archived at `configs/phase2_qlora_full741k.yaml` for Vast.ai/A100). Log final runtime, best val KL/ECE/accuracy, and W&B run URL once done.
+- [x] **4.1 Stage 1 — Frozen-backbone MLP `DecisionHead` warmup (`train_phase1.py`)**
+  - _Notes:_ Completed on Colab L4 in 1h12m (4,000 steps, 100k samples, W&B run `1vwdxb2e`). Best val KL loss broke below 0.30 (**`0.2997`** at Step 3000, `l1_prob_error=0.5013`, `ece=0.0797`, `top1_accuracy=60.85%`; Step 4000 hit `top1_accuracy=64.65%`, `val_kl=0.3012`). Best head saved to `/content/drive/MyDrive/jevma-4-E2B-it/checkpoints/phase1_head/best`.
+- [x] **4.2 Stage 2 — QLoRA joint optimization (`train_phase2.py`)**
+  - _Notes:_ Completed full 150k-sample epoch on Colab L4 in 9h15m (4,430 optim steps, W&B run `nkhs052h`). Val KL dropped cleanly `0.2117 -> 0.1553 -> 0.1318 -> 0.1160`, L1 prob error `0.400 -> 0.250`, top-1 accuracy `75.95%` (Step 3000) / `75.40%` (Step 4000), final train KL `0.0392`. Both `best/` and `final/` saved to Google Drive.
 - [ ] **4.3 Stage 3 — Metamorphic cross-format consistency alignment (`train_phase3.py`)**
-  - _Notes:_ _Pending — log steps, `lambda_consistency`, distillation vs. consistency loss, and checkpoint path._
+  - _Notes:_ First 1,500-step run (`0qrc3uig`, 30m) hit `consistency_kl=0.0256`, but had an LR-scheduler bug (`num_training_steps` used micro-steps `1500` instead of optim steps `1500//8=187`, so LR stayed stuck at peak `5e-5` without decaying) and only sampled the first 50k rows, causing `val_kl` to drift from `0.116` to `0.218`. Fixed scheduler (`total_optim_steps = max_steps // grad_accum`), updated `configs/phase3_consistency.yaml` to `max_samples=150000`, `lora_lr=2e-5`, `head_lr=5e-5`, `lambda_consistency=0.25`. Ready to re-run Phase 3 (~30m) from `phase2_qlora/final` and compare against merged Phase 2.
 
 ### Phase 5–6: Merge, Calibration & JevBench Evaluation
 - [ ] **5.1 Merge LoRA into `bfloat16` & verify parity (`merge_and_export.py`)**
