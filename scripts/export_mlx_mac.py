@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from huggingface_hub import HfApi, snapshot_download
@@ -73,52 +74,82 @@ def main() -> None:
     if not src_path.is_dir():
         src_path = Path(snapshot_download(repo_id=args.source))
 
-    for bits in args.bits:
-        out_dir = Path(args.out_root) / f"jevma-4-E2B-it-MLX-{bits}bit"
-        variant_repo = f"{args.base_hf_repo}-MLX-{bits}bit"
-        if out_dir.exists():
-            shutil.rmtree(out_dir)
+    # mlx_lm's gemma4_text.Model expects weight keys prefixed with 'model.'
+    # whereas pruned HF Gemma4TextModel saves them without 'model.'. Stage prefixed weights cleanly.
+    import mlx.core as mx
 
-        print(f"\n[MLX {bits}-bit] Converting {src_path} -> {out_dir}...")
-        subprocess.run(
-            [
-                "python3",
-                "-m",
-                "mlx_lm.convert",
-                "--hf-path",
-                str(src_path),
-                "--mlx-path",
-                str(out_dir),
-                "-q",
-                "--q-bits",
-                str(bits),
-            ],
-            check=True,
-        )
+    staging_dir = Path(args.out_root) / "_mlx_staging"
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    staging_dir.mkdir(parents=True, exist_ok=True)
 
-        # Copy unquantized float32 DecisionHead + Mac MLX SDK + License + Model Card
-        for fname in ("decision_head.safetensors", "decision_head_config.json"):
-            shutil.copy2(src_path / fname, out_dir / fname)
-        shutil.copy2(repo_root / "hf_bundle" / "jevmma_mlx.py", out_dir / "jevmma_mlx.py")
-        if (repo_root / "LICENSE").is_file():
-            shutil.copy2(repo_root / "LICENSE", out_dir / "LICENSE")
-        (out_dir / "README.md").write_text(
-            build_mlx_readme(variant_repo, args.base_hf_repo, bits), encoding="utf-8"
-        )
+    for item in src_path.iterdir():
+        if item.is_file() and not item.name.endswith(".safetensors"):
+            shutil.copy2(item, staging_dir / item.name)
 
-        size_gb = sum(f.stat().st_size for f in out_dir.rglob("*") if f.is_file()) / (1024**3)
-        print(f"[MLX {bits}-bit] Exported to {out_dir} ({size_gb:.2f} GB)")
+    shard_files = sorted(p for p in src_path.glob("model*.safetensors"))
+    if not shard_files:
+        raise FileNotFoundError(f"No model*.safetensors found in {src_path}")
+    print(f"Staging {len(shard_files)} weight shard(s) with 'model.' prefix for mlx_lm...")
+    prefixed_weights = {}
+    for shard in shard_files:
+        for k, v in mx.load(str(shard)).items():
+            new_k = k if k.startswith("model.") else f"model.{k}"
+            prefixed_weights[new_k] = v
+    mx.save_safetensors(str(staging_dir / "model.safetensors"), prefixed_weights)
+    del prefixed_weights
 
-        if args.upload:
-            api = HfApi()
-            api.create_repo(repo_id=variant_repo, repo_type="model", private=args.private, exist_ok=True)
-            api.upload_folder(
-                folder_path=str(out_dir),
-                repo_id=variant_repo,
-                repo_type="model",
-                commit_message=f"Upload Apple Silicon MLX {bits}-bit variant",
+    try:
+        for bits in args.bits:
+            out_dir = Path(args.out_root) / f"jevma-4-E2B-it-MLX-{bits}bit"
+            variant_repo = f"{args.base_hf_repo}-MLX-{bits}bit"
+            if out_dir.exists():
+                shutil.rmtree(out_dir)
+
+            print(f"\n[MLX {bits}-bit] Converting {staging_dir} -> {out_dir}...")
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "mlx_lm",
+                    "convert",
+                    "--hf-path",
+                    str(staging_dir),
+                    "--mlx-path",
+                    str(out_dir),
+                    "-q",
+                    "--q-bits",
+                    str(bits),
+                ],
+                check=True,
             )
-            print(f"Published: https://huggingface.co/{variant_repo}")
+
+            # Copy unquantized float32 DecisionHead + Mac MLX SDK + License + Model Card
+            for fname in ("decision_head.safetensors", "decision_head_config.json"):
+                shutil.copy2(src_path / fname, out_dir / fname)
+            shutil.copy2(repo_root / "hf_bundle" / "jevmma_mlx.py", out_dir / "jevmma_mlx.py")
+            if (repo_root / "LICENSE").is_file():
+                shutil.copy2(repo_root / "LICENSE", out_dir / "LICENSE")
+            (out_dir / "README.md").write_text(
+                build_mlx_readme(variant_repo, args.base_hf_repo, bits), encoding="utf-8"
+            )
+
+            size_gb = sum(f.stat().st_size for f in out_dir.rglob("*") if f.is_file()) / (1024**3)
+            print(f"[MLX {bits}-bit] Exported to {out_dir} ({size_gb:.2f} GB)")
+
+            if args.upload:
+                api = HfApi()
+                api.create_repo(repo_id=variant_repo, repo_type="model", private=args.private, exist_ok=True)
+                api.upload_folder(
+                    folder_path=str(out_dir),
+                    repo_id=variant_repo,
+                    repo_type="model",
+                    commit_message=f"Upload Apple Silicon MLX {bits}-bit variant",
+                )
+                print(f"Published: https://huggingface.co/{variant_repo}")
+    finally:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir)
 
 
 if __name__ == "__main__":

@@ -40,9 +40,23 @@ def truncate_gemma4_text_model(model: nn.Module, keep_layers: int) -> nn.Module:
     model.layers = nn.ModuleList(list(model.layers)[:keep_layers])
     cfg.num_hidden_layers = keep_layers
 
-    # Truncate per-layer config lists if present (e.g., sliding vs full attention schedule)
+    # Truncate per-layer config lists & per_layer_config dict keys to [0, keep_layers)
     if hasattr(cfg, "layer_types") and isinstance(cfg.layer_types, list):
         cfg.layer_types = cfg.layer_types[:keep_layers]
+        if cfg.layer_types and cfg.layer_types[-1] != "full_attention":
+            cfg.layer_types[-1] = "full_attention"
+
+    if hasattr(cfg, "per_layer_config") and isinstance(cfg.per_layer_config, dict):
+        cfg.per_layer_config = {
+            k: v for k, v in cfg.per_layer_config.items() if int(k) < keep_layers
+        }
+
+    # Preserve exact first_kv_shared boundary so layer weight shapes stay identical
+    orig_kv_shared = getattr(cfg, "num_kv_shared_layers", None)
+    if orig_kv_shared is not None:
+        first_kv_shared = orig_layers - int(orig_kv_shared)
+        cfg.num_kv_shared_layers = max(keep_layers - first_kv_shared, 0)
+        print(f"  Updated num_kv_shared_layers: {orig_kv_shared} -> {cfg.num_kv_shared_layers} (first_kv_shared={first_kv_shared})")
 
     # Slice Per-Layer Embedding (PLE) tables to match keep_layers cleanly
     ple_dim = getattr(cfg, "hidden_size_per_layer_input", None)
@@ -70,10 +84,6 @@ def truncate_gemma4_text_model(model: nn.Module, keep_layers: int) -> nn.Module:
                     new_proj.bias.data.copy_(old_proj.bias.data[:new_ple_total])
                 model.per_layer_model_projection = new_proj
                 print(f"  Sliced per_layer_model_projection: {tuple(old_proj.weight.shape)} -> {tuple(new_proj.weight.shape)}")
-
-    # Gemma 4 kv_shared layers metadata if present
-    if hasattr(cfg, "num_kv_shared_layers") and cfg.num_kv_shared_layers is not None:
-        cfg.num_kv_shared_layers = min(int(cfg.num_kv_shared_layers), max(keep_layers - 1, 0))
 
     return model
 
@@ -110,7 +120,7 @@ def evaluate(backbone, head, loader, device) -> dict[str, float]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-model", type=str, default="p-hoep/jevma-4-E2B-it")
-    parser.add_argument("--keep-layers", type=int, default=24)
+    parser.add_argument("--keep-layers", type=int, default=25)
     parser.add_argument("--dataset-id", type=str, default="SargeDev/jev-distill-corpus-v3")
     parser.add_argument("--max-samples", type=int, default=100000)
     parser.add_argument("--head-warmup-steps", type=int, default=500)
