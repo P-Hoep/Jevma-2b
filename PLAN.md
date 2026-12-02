@@ -355,10 +355,10 @@ model-index:
   - _Notes:_ Populated `docs/MODEL_CARD_TEMPLATE.md` and `docs/TRAINING_LOG.md` with all verified Colab L4 metrics (`75.0%` val top-1, `0.1323` val KL, `0.2613` L1, `0.1089` ECE, `70.28 ms` p50, head-to-head `70.0%` vs `6.0%` base Gemma 4 E2B, `13.6x` faster p95, `0.000000` pruning parity diff, and exact disk sizes).
 - [x] **7.2 Prune vision/audio towers & `lm_head`, quantize CUDA variants (`bf16`, `8-bit`, `4-bit`) & publish (`scripts/prune_and_quantize.py`)**
   - _Notes:_ Published all 3 pruned text-only (`540` tensors, `0.000000` parity diff) repos live to Hugging Face Hub with full JevBench & quantization Model Cards: `p-hoep/jevma-4-E2B-it` (`8.65 GB`), `p-hoep/jevma-4-E2B-it-8bit` (`6.91 GB`), and `p-hoep/jevma-4-E2B-it-4bit` (`6.06 GB`). Verified clean Hub download of `p-hoep/jevma-4-E2B-it-4bit` (`540/540` weights + `3.18 MB` `decision_head.safetensors`), passing 2/4/10-choice dynamic masking (`sum=1.0000`, `117 ms` warm latency).
-- [ ] **7.3 Export & publish Apple Silicon Mac MLX variants (`scripts/export_mlx_mac.py`)**
-  - _Notes:_ _Ready to run locally on Apple Silicon Mac: `python3 scripts/export_mlx_mac.py --source p-hoep/jevma-4-E2B-it --bits 4 8 --upload` to build & publish `p-hoep/jevma-4-E2B-it-MLX-4bit` and `p-hoep/jevma-4-E2B-it-MLX-8bit`._
-- [ ] **7.4 Clean-runtime download & inference verification (CUDA + Mac MLX)**
-  - _Notes:_ CUDA Hub verification passed on `p-hoep/jevma-4-E2B-it-4bit` (2, 4, 10 choices, `sum=1.0000`). Remaining: verify `JevmmaMLX.from_pretrained("p-hoep/jevma-4-E2B-it-MLX-4bit")` on Mac after step 7.3.
+- [x] **7.3 Export & publish Apple Silicon Mac MLX variants (`scripts/export_mlx_mac.py`)**
+  - _Notes:_ Exported & published natively on Apple Silicon (`mlx-lm 0.31.3`, Python 3.12): `p-hoep/jevma-4-E2B-it-MLX-4bit` (**`2.46 GB`**, 4.501 bpw) and `p-hoep/jevma-4-E2B-it-MLX-8bit` (**`4.61 GB`**, 8.500 bpw), each bundling `jevmma_mlx.py` + unquantized `float32` `decision_head.safetensors`.
+- [x] **7.4 Clean-runtime download & inference verification (CUDA + Mac MLX)**
+  - _Notes:_ Both CUDA (`p-hoep/jevma-4-E2B-it-4bit`, 2/4/10 choices, `sum=1.0000`, `117 ms` L4) and Apple Silicon Mac MLX (`p-hoep/jevma-4-E2B-it-MLX-4bit`, `2.46 GB`, `305.97 ms` p50 Metal GPU, valid normalized distribution) verified end-to-end! Entire v1 model family (5 repos: `bf16`, `8bit`, `4bit`, `MLX-4bit`, `MLX-8bit`) is live on Hugging Face Hub.
 
 ### Phase 8 (Optional Future Extension): Vision-Jev Computer-Use Variant (`p-hoep/jevma-4-E2B-it-vision`)
 > Only start after the text-only `p-hoep/jevma-4-E2B-it` release is trained, benchmarked on JevBench, and published. Leverages `google/gemma-4-E2B-it`'s native vision encoder (keeping the unpruned multimodal backbone + the already-trained `float32` `DecisionHead`).

@@ -91,7 +91,8 @@ All variants share the exact same pruned `Gemma4TextModel` architecture (`540` t
 | **Pruned `bf16` (Flagship)** | [`p-hoep/jevma-4-E2B-it`](https://huggingface.co/p-hoep/jevma-4-E2B-it) | 8.65 GB | 9.05 GB | **75.00%** | 0.1323 | 0.2613 | 0.1089 | **68.93 ms** | Fastest CUDA latency & highest top-1 accuracy |
 | **Pruned `8-bit` (INT8)** | [`p-hoep/jevma-4-E2B-it-8bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-8bit) | 6.91 GB | 7.50 GB | 74.50% | 0.1341 | 0.2640 | 0.1067 | 318.33 ms | Matches `bf16` on JevBench `original`/`hard` with best JevBench ECE (`0.0709`) |
 | **Pruned `4-bit` (NF4)** | [`p-hoep/jevma-4-E2B-it-4bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-4bit) | **6.06 GB** | **6.46 GB** | 73.40% | **0.1197** | **0.2473** | **0.1038** | 113.10 ms | Lowest VRAM & best held-out distillation KL/ECE |
-| **Apple Silicon MLX** | `p-hoep/jevma-4-E2B-it-MLX-4bit` / `-8bit` | — | — | — | — | — | — | — | Native macOS (M1/M2/M3/M4) Metal GPU inference |
+| **Apple Silicon MLX 4-bit** | [`p-hoep/jevma-4-E2B-it-MLX-4bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-MLX-4bit) | **2.46 GB** | ~2.7 GB | — | — | — | — | ~306 ms (Mac) | Native macOS (M1/M2/M3/M4) Metal GPU inference |
+| **Apple Silicon MLX 8-bit** | [`p-hoep/jevma-4-E2B-it-MLX-8bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-MLX-8bit) | 4.61 GB | ~4.9 GB | — | — | — | — | — | Higher-precision macOS Metal GPU inference |
 
 ---
 

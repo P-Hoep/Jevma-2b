@@ -11,10 +11,8 @@ import uvicorn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from jevmma import Jevmma
-
 app = FastAPI(title="Jevma-4-E2B-it Decision Server", version="0.1.0")
-_MODEL: Jevmma | None = None
+_MODEL: Any = None
 _MODEL_ID: str = "p-hoep/jevma-4-E2B-it"
 
 
@@ -40,7 +38,7 @@ def health() -> dict[str, Any]:
 
 
 @app.post("/v1/decide")
-def decide(req: DecideRequest) -> dict[str, Any]:
+async def decide(req: DecideRequest) -> dict[str, Any]:
     if _MODEL is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
     return _MODEL.decide(
@@ -142,7 +140,7 @@ def _solve_systemone_question(state: Any, q: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/v1/systemone")
-def systemone(payload: dict[str, Any]) -> dict[str, Any]:
+async def systemone(payload: dict[str, Any]) -> dict[str, Any]:
     """JevBench / TypeSafe native `/v1/systemone` endpoint."""
     if _MODEL is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
@@ -177,7 +175,7 @@ def systemone(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.post("/v1/chat/completions")
-def chat_completions(payload: dict[str, Any]) -> dict[str, Any]:
+async def chat_completions(payload: dict[str, Any]) -> dict[str, Any]:
     """OpenAI-compatible drop-in proxy when choices are passed via extra_body or metadata."""
     if _MODEL is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
@@ -207,11 +205,24 @@ def main() -> None:
     parser.add_argument("--host", type=str, default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--compile", action="store_true", help="Enable torch.compile(mode='reduce-overhead') for lower latency")
+    parser.add_argument("--mlx", action="store_true", help="Use Apple Silicon MLX backend (JevmmaMLX) instead of PyTorch")
     args = parser.parse_args()
 
     _MODEL_ID = args.model
-    print(f"Loading Jevma model: {_MODEL_ID} (compile={args.compile}) ...")
-    _MODEL = Jevmma.from_pretrained(_MODEL_ID, compile_model=args.compile)
+    if args.mlx:
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "hf_bundle"))
+        from jevmma_mlx import JevmmaMLX
+
+        print(f"Loading Jevma MLX model: {_MODEL_ID} ...")
+        _MODEL = JevmmaMLX.from_pretrained(_MODEL_ID)
+    else:
+        from jevmma import Jevmma
+
+        print(f"Loading Jevma model: {_MODEL_ID} (compile={args.compile}) ...")
+        _MODEL = Jevmma.from_pretrained(_MODEL_ID, compile_model=args.compile)
     uvicorn.run(app, host=args.host, port=args.port)
 
 
