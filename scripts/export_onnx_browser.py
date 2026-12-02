@@ -196,11 +196,13 @@ def main() -> None:
     from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
 
     out_root = Path(args.out_root)
-    fp32_dir = out_root / "_staging_fp32"
+    # Keep temporary staging on fast local disk (/tmp) rather than slow Google Drive FUSE
+    fp16_staging_dir = Path("/tmp/jevmma_onnx_fp16_staging")
+    shutil.rmtree(fp16_staging_dir, ignore_errors=True)
     fp16_dir = out_root / "onnx_fp16"
     q8_dir = out_root / "onnx_q8"
     q4_dir = out_root / "onnx_q4_webgpu"
-    for d in (out_root, fp32_dir, q4_dir):
+    for d in (out_root, fp16_staging_dir, q4_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     test_cases = [
@@ -223,59 +225,66 @@ def main() -> None:
         ),
     ]
 
-    # 1. Load PyTorch model on CPU in float32 for clean ONNX export & reference probabilities
-    print(f"Loading {args.source_model} for ONNX export...")
+    # 1. Load PyTorch model in float16 (fits cleanly in 12.7 GB Colab T4 RAM, native for WebGPU Q4F16!)
+    print(f"Loading {args.source_model} in float16 for memory-efficient ONNX export...")
     tokenizer = AutoTokenizer.from_pretrained(args.source_model)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    backbone = AutoModel.from_pretrained(args.source_model, dtype=torch.float32, attn_implementation="eager", device_map="cpu").eval()
-    head = DecisionHead.from_pretrained(args.source_model, device="cpu").eval()
+    export_device = "cuda" if torch.cuda.is_available() else "cpu"
+    backbone = AutoModel.from_pretrained(
+        args.source_model,
+        dtype=torch.float16,
+        attn_implementation="eager",
+        low_cpu_mem_usage=True,
+    ).to(export_device).eval()
+    head = DecisionHead.from_pretrained(args.source_model, device=export_device).eval()
     wrapper = JevmaOnnxWrapper(backbone, head).eval()
 
     ref_probs = []
     with torch.no_grad():
         for ctx, choices in test_cases:
             enc = tokenizer(format_decision_prompt(ctx, choices, use_gemma_turns=True), return_tensors="pt")
-            logits = wrapper(enc["input_ids"], enc["attention_mask"])[0, : len(choices)]
-            ref_probs.append(torch.softmax(logits, dim=-1).numpy())
+            logits = wrapper(enc["input_ids"].to(export_device), enc["attention_mask"].to(export_device))[0, : len(choices)]
+            ref_probs.append(torch.softmax(logits.float(), dim=-1).cpu().numpy())
 
-    # 2. Export unified FP32 ONNX graph with external data
-    fp32_onnx = fp32_dir / "model.onnx"
-    if not fp32_onnx.is_file():
-        print(f"Exporting unified ONNX graph to {fp32_onnx} (takes ~1-2 min)...")
-        dummy_enc = tokenizer(format_decision_prompt(test_cases[0][0], test_cases[0][1]), return_tensors="pt")
-        torch.onnx.export(
-            wrapper,
-            (dummy_enc["input_ids"], dummy_enc["attention_mask"]),
-            str(fp32_onnx),
-            input_names=["input_ids", "attention_mask"],
-            output_names=["logits"],
-            dynamic_axes={
-                "input_ids": {0: "batch_size", 1: "seq_len"},
-                "attention_mask": {0: "batch_size", 1: "seq_len"},
-                "logits": {0: "batch_size"},
-            },
-            opset_version=17,
-            do_constant_folding=True,
-        )
-        print(f"Exported base ONNX ({dir_size_gb(fp32_dir):.2f} GB)")
+    # 2. Export unified FP16 ONNX graph (with float32 DecisionHead!) to fast local /tmp
+    fp16_onnx = fp16_staging_dir / "model.onnx"
+    print(f"Exporting unified FP16 ONNX graph on {export_device} to {fp16_onnx}...")
+    dummy_enc = tokenizer(format_decision_prompt(test_cases[0][0], test_cases[0][1]), return_tensors="pt")
+    torch.onnx.export(
+        wrapper,
+        (dummy_enc["input_ids"].to(export_device), dummy_enc["attention_mask"].to(export_device)),
+        str(fp16_onnx),
+        input_names=["input_ids", "attention_mask"],
+        output_names=["logits"],
+        dynamic_axes={
+            "input_ids": {0: "batch_size", 1: "seq_len"},
+            "attention_mask": {0: "batch_size", 1: "seq_len"},
+            "logits": {0: "batch_size"},
+        },
+        opset_version=17,
+        do_constant_folding=True,
+    )
+    print(f"Exported base FP16 ONNX ({dir_size_gb(fp16_staging_dir):.2f} GB)")
 
     del wrapper, backbone, head
     gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
     results = {}
 
-    # 3. Quantize to Q4 WebGPU (MatMul + Gather/Embeddings -> 4-bit!)
-    print(f"\n[1/3] Quantizing to Browser WebGPU Q4 (MatMul + Gather 4-bit) -> {q4_dir}...")
+    # 3. Quantize to Q4F16 WebGPU (MatMul -> 4-bit, keeping DecisionHead out_proj unquantized!)
+    print(f"\n[1/3] Quantizing to Browser WebGPU Q4F16 -> {q4_dir}...")
     q4_onnx = q4_dir / "model.onnx"
     quantizer = MatMulNBitsQuantizer(
-        model=str(fp32_onnx),
+        model=str(fp16_onnx),
         bits=4,
         block_size=32,
         is_symmetric=True,
         accuracy_level=4,
-        nodes_to_exclude=["out_proj"],  # Keep final DecisionHead linear layer in float32!
+        nodes_to_exclude=["out_proj"],
     )
     quantizer.process()
     quantizer.model.save_model_to_file(str(q4_onnx), use_external_data_format=True)
@@ -284,13 +293,13 @@ def main() -> None:
     results["onnx_q4_webgpu"] = benchmark_onnx_model(q4_onnx, tokenizer, test_cases, ref_probs)
     print("  Q4 WebGPU result:", results["onnx_q4_webgpu"])
 
-    # 4. Quantize to INT8 (Q8) for fast CPU / WASM
+    # 4. Quantize to Dynamic INT8 (Q8) for fast CPU / WASM
     if not args.skip_q8:
         print(f"\n[2/3] Quantizing to Dynamic INT8 (Q8) -> {q8_dir}...")
         q8_dir.mkdir(parents=True, exist_ok=True)
         q8_onnx = q8_dir / "model.onnx"
         quantize_dynamic(
-            model_input=str(fp32_onnx),
+            model_input=str(fp16_onnx),
             model_output=str(q8_onnx),
             weight_type=QuantType.QInt8,
             use_external_data_format=True,
@@ -299,31 +308,17 @@ def main() -> None:
         results["onnx_q8"] = benchmark_onnx_model(q8_onnx, tokenizer, test_cases, ref_probs)
         print("  Q8 result:", results["onnx_q8"])
 
-    # 5. Convert to FP16 for high-fidelity WebGPU / CUDA ONNX
+    # 5. Copy FP16 ONNX directly to Drive (already exported in FP16!)
     if not args.skip_fp16:
-        print(f"\n[3/3] Converting to FP16 ONNX -> {fp16_dir}...")
-        try:
-            from onnxconverter_common import float16
+        print(f"\n[3/3] Saving FP16 ONNX to {fp16_dir}...")
+        shutil.rmtree(fp16_dir, ignore_errors=True)
+        shutil.copytree(fp16_staging_dir, fp16_dir)
+        tokenizer.save_pretrained(fp16_dir)
+        results["onnx_fp16"] = benchmark_onnx_model(fp16_dir / "model.onnx", tokenizer, test_cases, ref_probs)
+        print("  FP16 result:", results["onnx_fp16"])
 
-            fp16_dir.mkdir(parents=True, exist_ok=True)
-            fp16_onnx = fp16_dir / "model.onnx"
-            m_fp32 = onnx.load(str(fp32_onnx), load_external_data=True)
-            m_fp16 = float16.convert_float_to_float16(m_fp32, keep_io_types=True)
-            onnx.save_model(
-                m_fp16,
-                str(fp16_onnx),
-                save_as_external_data=True,
-                all_tensors_to_one_file=True,
-                location="model.onnx.data",
-            )
-            tokenizer.save_pretrained(fp16_dir)
-            results["onnx_fp16"] = benchmark_onnx_model(fp16_onnx, tokenizer, test_cases, ref_probs)
-            print("  FP16 result:", results["onnx_fp16"])
-        except Exception as exc:
-            print(f"  Skipping FP16 conversion ({exc})")
-
-    # Clean up large temporary FP32 staging folder to save Drive space
-    shutil.rmtree(fp32_dir, ignore_errors=True)
+    # Clean up temporary local /tmp staging
+    shutil.rmtree(fp16_staging_dir, ignore_errors=True)
 
     summary_path = out_root / "browser_quants_summary.json"
     summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
