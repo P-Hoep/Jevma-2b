@@ -353,12 +353,12 @@ model-index:
 ### Phase 7: Documentation, Pruning/Quantization & Hugging Face Publishing
 - [x] **7.1 Finalize `docs/TRAINING_LOG.md` & HF Model Card (`artifacts/jevma-4-E2B-it/README.md`)**
   - _Notes:_ Populated `docs/MODEL_CARD_TEMPLATE.md` and `docs/TRAINING_LOG.md` with all verified Colab L4 metrics (`75.0%` val top-1, `0.1323` val KL, `0.2613` L1, `0.1089` ECE, `70.28 ms` p50, head-to-head `70.0%` vs `6.0%` base Gemma 4 E2B, `13.6x` faster p95, `0.000000` pruning parity diff, and exact disk sizes).
-- [ ] **7.2 Prune vision/audio towers & `lm_head`, quantize CUDA variants (`bf16`, `8-bit`, `4-bit`) & publish (`scripts/prune_and_quantize.py`)**
-  - _Notes:_ Local pruning + quantization succeeded on Drive with `max probability diff = 0.000000` (`1,951 -> 540` tensors; disk sizes: `9.54 GB` multimodal -> `8.65 GB` pruned bf16 / `6.91 GB` 8-bit / `6.06 GB` 4-bit). Ready to copy updated `MODEL_CARD_TEMPLATE.md` and run `--upload` to publish `p-hoep/jevma-4-E2B-it`, `-4bit`, and `-8bit`.
+- [x] **7.2 Prune vision/audio towers & `lm_head`, quantize CUDA variants (`bf16`, `8-bit`, `4-bit`) & publish (`scripts/prune_and_quantize.py`)**
+  - _Notes:_ Published all 3 pruned text-only (`540` tensors, `0.000000` parity diff) repos live to Hugging Face Hub with full JevBench & quantization Model Cards: `p-hoep/jevma-4-E2B-it` (`8.65 GB`), `p-hoep/jevma-4-E2B-it-8bit` (`6.91 GB`), and `p-hoep/jevma-4-E2B-it-4bit` (`6.06 GB`). Verified clean Hub download of `p-hoep/jevma-4-E2B-it-4bit` (`540/540` weights + `3.18 MB` `decision_head.safetensors`), passing 2/4/10-choice dynamic masking (`sum=1.0000`, `117 ms` warm latency).
 - [ ] **7.3 Export & publish Apple Silicon Mac MLX variants (`scripts/export_mlx_mac.py`)**
-  - _Notes:_ _Pending — run locally on Apple Silicon Mac (`python3 scripts/export_mlx_mac.py --source p-hoep/jevma-4-E2B-it --bits 4 8 --upload`) once `p-hoep/jevma-4-E2B-it` is published to create `p-hoep/jevma-4-E2B-it-MLX-4bit` and `p-hoep/jevma-4-E2B-it-MLX-8bit` (with `hf_bundle/jevmma_mlx.py` + unquantized `float32` `decision_head.safetensors`). Log Mac Metal latency (ms) and memory footprint._
+  - _Notes:_ _Ready to run locally on Apple Silicon Mac: `python3 scripts/export_mlx_mac.py --source p-hoep/jevma-4-E2B-it --bits 4 8 --upload` to build & publish `p-hoep/jevma-4-E2B-it-MLX-4bit` and `p-hoep/jevma-4-E2B-it-MLX-8bit`._
 - [ ] **7.4 Clean-runtime download & inference verification (CUDA + Mac MLX)**
-  - _Notes:_ _Pending — confirm `Jevmma.from_pretrained("p-hoep/jevma-4-E2B-it")`, `p-hoep/jevma-4-E2B-it-4bit`, and `JevmmaMLX.from_pretrained("p-hoep/jevma-4-E2B-it-MLX-4bit")` work cleanly, probabilities sum to 1.0, dynamic masking passes for 2/4/10 choices, and HF Model Cards / `base_model` tree render cleanly._
+  - _Notes:_ CUDA Hub verification passed on `p-hoep/jevma-4-E2B-it-4bit` (2, 4, 10 choices, `sum=1.0000`). Remaining: verify `JevmmaMLX.from_pretrained("p-hoep/jevma-4-E2B-it-MLX-4bit")` on Mac after step 7.3.
 
 ### Phase 8 (Optional Future Extension): Vision-Jev Computer-Use Variant (`p-hoep/jevma-4-E2B-it-vision`)
 > Only start after the text-only `p-hoep/jevma-4-E2B-it` release is trained, benchmarked on JevBench, and published. Leverages `google/gemma-4-E2B-it`'s native vision encoder (keeping the unpruned multimodal backbone + the already-trained `float32` `DecisionHead`).
