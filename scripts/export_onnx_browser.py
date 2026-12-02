@@ -109,6 +109,12 @@ Silence alerts and monitor for next 15 minutes</textarea>
           out.textContent = 'Loading WebGPU ONNX Q4 model (first load may take a moment)...';
           session = await ort.InferenceSession.create('./model.onnx', {
             executionProviders: ['webgpu', 'wasm'],
+            externalData: [
+              {
+                path: 'model.onnx.data',
+                data: './model.onnx.data',
+              },
+            ],
           });
         }
         const ctx = document.getElementById('ctx').value;
