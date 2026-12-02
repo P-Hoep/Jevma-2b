@@ -196,7 +196,11 @@ def main() -> None:
     for logger_name in ("onnx_ir", "onnxscript", "torch.onnx"):
         logging.getLogger(logger_name).setLevel(logging.WARNING)
 
-    from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
+    from onnxruntime.quantization import quant_utils
+    from onnxruntime.quantization.matmul_nbits_quantizer import (
+        DefaultWeightOnlyQuantConfig,
+        MatMulNBitsQuantizer,
+    )
 
     out_root = Path(args.out_root)
     # Keep temporary staging on fast local disk (/tmp) rather than slow Google Drive FUSE
@@ -279,9 +283,20 @@ def main() -> None:
     results = {}
     summary_path = out_root / "browser_quants_summary.json"
 
-    # 3. Quantize to Q4F16 WebGPU (MatMul -> 4-bit, keeping DecisionHead out_proj unquantized!)
-    print(f"\n[1/3] Quantizing to Browser WebGPU Q4F16 -> {q4_dir}...")
+    # 3. Quantize to Q4F16 WebGPU (MatMul + Gather embeddings -> 4-bit, keeping DecisionHead out_proj unquantized!)
+    print(f"\n[1/3] Quantizing to Browser WebGPU Q4F16 (MatMul + Gather) -> {q4_dir}...")
+    shutil.rmtree(q4_dir, ignore_errors=True)
+    q4_dir.mkdir(parents=True, exist_ok=True)
     q4_onnx = q4_dir / "model.onnx"
+    q4_config = DefaultWeightOnlyQuantConfig(
+        block_size=32,
+        is_symmetric=True,
+        accuracy_level=4,
+        quant_format=quant_utils.QuantFormat.QOperator,
+        op_types_to_quantize=("MatMul", "Gather"),
+        quant_axes=(("MatMul", 0), ("Gather", 1)),
+        bits=4,
+    )
     quantizer = MatMulNBitsQuantizer(
         model=str(fp16_onnx),
         bits=4,
@@ -289,6 +304,7 @@ def main() -> None:
         is_symmetric=True,
         accuracy_level=4,
         nodes_to_exclude=["out_proj"],
+        algo_config=q4_config,
     )
     quantizer.process()
     quantizer.model.save_model_to_file(str(q4_onnx), use_external_data_format=True)
@@ -298,11 +314,21 @@ def main() -> None:
     summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print("  Q4 WebGPU result:", results["onnx_q4_webgpu"])
 
-    # 4. Quantize to Weight-Only Q8F16 (WebGPU + CPU compatible on FP16 graphs)
+    # 4. Quantize to Weight-Only Q8F16 (MatMul + Gather embeddings -> 8-bit, WebGPU + CPU compatible)
     if not args.skip_q8:
-        print(f"\n[2/3] Quantizing to Weight-Only Q8F16 -> {q8_dir}...")
+        print(f"\n[2/3] Quantizing to Weight-Only Q8F16 (MatMul + Gather) -> {q8_dir}...")
+        shutil.rmtree(q8_dir, ignore_errors=True)
         q8_dir.mkdir(parents=True, exist_ok=True)
         q8_onnx = q8_dir / "model.onnx"
+        q8_config = DefaultWeightOnlyQuantConfig(
+            block_size=32,
+            is_symmetric=True,
+            accuracy_level=4,
+            quant_format=quant_utils.QuantFormat.QOperator,
+            op_types_to_quantize=("MatMul", "Gather"),
+            quant_axes=(("MatMul", 0), ("Gather", 1)),
+            bits=8,
+        )
         q8_quantizer = MatMulNBitsQuantizer(
             model=str(fp16_onnx),
             bits=8,
@@ -310,6 +336,7 @@ def main() -> None:
             is_symmetric=True,
             accuracy_level=4,
             nodes_to_exclude=["out_proj"],
+            algo_config=q8_config,
         )
         q8_quantizer.process()
         q8_quantizer.model.save_model_to_file(str(q8_onnx), use_external_data_format=True)
