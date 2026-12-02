@@ -192,11 +192,8 @@ def main() -> None:
     args = parser.parse_args()
 
     import onnx
-    from onnxruntime.quantization import (
-        MatMulNBitsQuantizer,
-        QuantType,
-        quantize_dynamic,
-    )
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+    from onnxruntime.quantization.matmul_nbits_quantizer import MatMulNBitsQuantizer
 
     out_root = Path(args.out_root)
     fp32_dir = out_root / "_staging_fp32"
