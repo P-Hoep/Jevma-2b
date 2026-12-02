@@ -369,3 +369,13 @@ model-index:
   - _Notes:_ _Optional — initialize from the trained text `jevma-4-E2B-it` LoRA + `decision_head.safetensors`, route `pixel_values` + `input_ids` through the full multimodal model (extracting the last non-pad text hidden state), and run Phase 3 metamorphic consistency across option permutations + minor image crops/augmentations._
 - [ ] **8.3 Benchmark & publish `p-hoep/jevma-4-E2B-it-vision` (CUDA + Mac MLX)**
   - _Notes:_ _Optional — evaluate GUI action selection accuracy, calibration ECE, single-pass screenshot latency (~30–50 ms target), and text JevBench retention before publishing to Hugging Face._
+
+### Phase 9 (Optional Future Optimizations): Latency & v2 Quality Scaling
+- [ ] **9.1 Benchmark `torch.compile` + SDPA (`serve.py --compile` / `compile_model=True`)**
+  - _Notes:_ Added `compile_model=True` (`mode="reduce-overhead"`) and `attn_implementation="sdpa"` to `src/jevmma/modeling.py`, `hf_bundle/jevmma.py`, and `serve.py --compile`. Pending: benchmark warm p50/p95 latency speedup on L4 / RTX 4090 / A100 and update Model Card.
+- [ ] **9.2 Hardware-accelerated quantization & static graph export (FP8 / AWQ-Marlin / TensorRT)**
+  - _Notes:_ _Optional — replace dequant-heavy `bitsandbytes` with native FP8 Tensor Cores (Ada/Hopper), AWQ+Marlin fused 4-bit kernels, or TensorRT/ONNX static single-pass export (target: ~20–30 ms on CUDA)._
+- [ ] **9.3 v2 Full 741k-corpus training & `alpha`-only Phase 3 consistency alignment**
+  - _Notes:_ _Optional — run `configs/phase2_qlora_full741k.yaml` on Vast.ai (1× RTX 4090/A100, ~$4–$6) across all 741k samples, then run Phase 3 consistency keeping `alpha` key style with larger effective batch size to push JevBench `original` toward 88–92%+ and `hard` past 50%._
+- [ ] **9.4 Early-exit / layer-truncated variant (e.g., 24 of 35 layers)**
+  - _Notes:_ _Optional — prune the top 10–11 decoder layers and run a short Phase 2 QLoRA recovery pass to cut single-pass latency and VRAM by ~30% with minimal accuracy drop._

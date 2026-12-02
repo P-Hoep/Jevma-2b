@@ -76,6 +76,8 @@ class Jevmma:
         model_id_or_path: str = "p-hoep/jevma-4-E2B-it",
         torch_dtype: torch.dtype = torch.bfloat16,
         device_map: Any = "auto",
+        attn_implementation: str | None = "sdpa",
+        compile_model: bool = False,
     ) -> "Jevmma":
         tokenizer = AutoTokenizer.from_pretrained(model_id_or_path)
         if tokenizer.pad_token is None:
@@ -84,31 +86,27 @@ class Jevmma:
         cfg = AutoConfig.from_pretrained(model_id_or_path)
         model_type = getattr(cfg, "model_type", "")
         archs = getattr(cfg, "architectures", None) or []
+        load_kwargs: dict[str, Any] = {"dtype": torch_dtype, "device_map": device_map}
+        if attn_implementation is not None:
+            load_kwargs["attn_implementation"] = attn_implementation
+
         if model_type == "gemma4_text" or any(a.endswith("TextModel") for a in archs):
             from transformers import AutoModel
 
-            backbone = AutoModel.from_pretrained(
-                model_id_or_path, dtype=torch_dtype, device_map=device_map
-            )
+            backbone = AutoModel.from_pretrained(model_id_or_path, **load_kwargs)
         elif model_type.startswith("gemma4") or hasattr(cfg, "text_config"):
             try:
                 from transformers import AutoModelForMultimodalLM
 
-                backbone = AutoModelForMultimodalLM.from_pretrained(
-                    model_id_or_path, dtype=torch_dtype, device_map=device_map
-                )
+                backbone = AutoModelForMultimodalLM.from_pretrained(model_id_or_path, **load_kwargs)
             except ImportError:
                 from transformers import AutoModelForImageTextToText
 
-                backbone = AutoModelForImageTextToText.from_pretrained(
-                    model_id_or_path, dtype=torch_dtype, device_map=device_map
-                )
+                backbone = AutoModelForImageTextToText.from_pretrained(model_id_or_path, **load_kwargs)
         else:
             from transformers import AutoModelForCausalLM
 
-            backbone = AutoModelForCausalLM.from_pretrained(
-                model_id_or_path, dtype=torch_dtype, device_map=device_map
-            )
+            backbone = AutoModelForCausalLM.from_pretrained(model_id_or_path, **load_kwargs)
 
         local_dir = Path(model_id_or_path)
         cfg_file = (
@@ -133,6 +131,9 @@ class Jevmma:
         head.load_state_dict(load_file(weights_file), strict=True)
         head = head.to(device=device, dtype=torch.float32).eval()
         backbone.eval()
+        if compile_model and hasattr(torch, "compile"):
+            backbone = torch.compile(backbone, mode="reduce-overhead")
+            head = torch.compile(head, mode="reduce-overhead")
         return cls(backbone=backbone, head=head, tokenizer=tokenizer)
 
     def _extract_hidden(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:

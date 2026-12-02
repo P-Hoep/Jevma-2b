@@ -335,6 +335,8 @@ class JevmmaModel(nn.Module):
         torch_dtype: torch.dtype = torch.bfloat16,
         device_map: Any = "auto",
         quantization_config: Any = None,
+        attn_implementation: str | None = "sdpa",
+        compile_model: bool = False,
     ) -> "JevmmaModel":
         tokenizer = AutoTokenizer.from_pretrained(model_id_or_path)
         if tokenizer.pad_token is None:
@@ -344,9 +346,13 @@ class JevmmaModel(nn.Module):
             torch_dtype=torch_dtype,
             quantization_config=quantization_config,
             device_map=device_map,
+            attn_implementation=attn_implementation,
         )
         head_device = next(backbone.parameters()).device
         head = DecisionHead.from_pretrained(model_id_or_path, device=head_device)
         backbone.eval()
         head.eval()
+        if compile_model and hasattr(torch, "compile"):
+            backbone = torch.compile(backbone, mode="reduce-overhead")
+            head = torch.compile(head, mode="reduce-overhead")
         return cls(backbone=backbone, decision_head=head, tokenizer=tokenizer)

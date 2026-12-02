@@ -206,11 +206,12 @@ def main() -> None:
     parser.add_argument("--model", type=str, default="p-hoep/jevma-4-E2B-it")
     parser.add_argument("--host", type=str, default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--compile", action="store_true", help="Enable torch.compile(mode='reduce-overhead') for lower latency")
     args = parser.parse_args()
 
     _MODEL_ID = args.model
-    print(f"Loading Jevma model: {_MODEL_ID} ...")
-    _MODEL = Jevmma.from_pretrained(_MODEL_ID)
+    print(f"Loading Jevma model: {_MODEL_ID} (compile={args.compile}) ...")
+    _MODEL = Jevmma.from_pretrained(_MODEL_ID, compile_model=args.compile)
     uvicorn.run(app, host=args.host, port=args.port)
 
 
