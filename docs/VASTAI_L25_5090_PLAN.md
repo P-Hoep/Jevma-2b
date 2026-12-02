@@ -52,3 +52,21 @@ Use [`notebooks/Train_Jevma_L25_5090_VastAI_Local.ipynb`](../notebooks/Train_Jev
 | **JevBench `original`** | `73.61%` (`ECE 0.1265`) | **`80% – 85%+`** (`ECE < 0.09`) |
 | **JevBench `hard`** | `36.94%` (`Brier 0.7268`) | **`43% – 50%+`** |
 | **p50 Latency** | `52 ms` (L4) | **`~20 – 30 ms`** (RTX 5090) / `52 ms` (L4) |
+
+---
+
+## 4. Current Execution Status
+
+- **Status:** **IN PROGRESS** — Full remaining ~641k-row Phase 2 run launched detached on Vast.ai RTX 5090 instance `63738673`.
+- **Active Run Config:** `BATCH_SIZE=32`, `GRAD_ACCUM_STEPS=1` (effective batch `32`), `16,411` total optimizer steps, measured throughput `~1.41–1.45 s/step` (ETA `~6.3–6.5 hrs`, est. cost `~$3.00–$3.50`).
+- **Bootstrap Fixes Applied (Cell 5):**
+  1. Excluded `torch` from `pip install -U` (`grep -v '^torch'` + `pip install --no-deps -e`) and uninstalled `torchvision`/`torchaudio` to preserve the container's CUDA 12.8 PyTorch build and prevent `RuntimeError: operator torchvision::nms does not exist`.
+  2. Uninstalled `brotlipy`/`brotlicffi` and force-reinstalled `Brotli` to fix `httpx2` `TypeError: process() takes no keyword arguments` during Hugging Face downloads.
+- **Completed 5,000-Sample Smoke Test (17.0 min, `$0.14`, `HF_OUTPUT_REPO_ID=""`):**
+  - **1,000-sample Validation:** `top1_accuracy = 76.70%`, `val_kl_loss = 0.1086`, `l1_prob_error = 0.2275`, `ece = 0.1355`, `p50 = 17.16 ms`, `p95 = 19.80 ms`, `peak_vram_gb = 6.551 GB`.
+  - **Official JevBench (RTX 5090):** `easy = 100.0%` (`ECE 0.0461`, `17.96 ms` p50), `original = 70.83%` (`ECE 0.1582`, `17.95 ms` p50), `hard = 41.44%` (`ECE 0.1391`, `20.75 ms` p50).
+- **Remaining Steps:**
+  - [ ] Wait for `DONE.json` on instance `63738673` (~6.3–6.5 hrs) and verify HF upload to `p-hoep/jevma-4-E2B-it-L25`.
+  - [ ] Run Cell 7 (`rsync` reports/JevBench JSONs to `./runs/vast_l25_5090/`) and Cell 8 (destroy instance `63738673`).
+  - [ ] Commit Cell 5 bootstrap fixes in `notebooks/Train_Jevma_L25_5090_VastAI_Local.ipynb` and update final metrics in `PLAN.md` & `docs/TRAINING_LOG.md`.
+  - [ ] *(Optional)* Decide whether to run Phase 3 metamorphic consistency alignment and/or export Mac MLX 4-bit L25 variant.
