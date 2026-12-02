@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from typing import Any
 
 import uvicorn
@@ -50,53 +51,74 @@ def decide(req: DecideRequest) -> dict[str, Any]:
     )
 
 
-def _solve_systemone_question(state: str, q: dict[str, Any]) -> dict[str, Any]:
+def _as_text(val: Any) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, str):
+        return val
+    return json.dumps(val, ensure_ascii=False)
+
+
+def _solve_systemone_question(state: Any, q: dict[str, Any]) -> dict[str, Any]:
     """Evaluate a single TypeSafe / JevBench question object (noul, choice, or score)."""
+    state_str = _as_text(state)
     qtype = q.get("type", "choice")
-    instructions = q.get("instructions") or q.get("question") or ""
+    instructions = _as_text(q.get("instructions") or q.get("question") or "")
     criteria = q.get("criteria")
 
     if qtype == "noul":
         q_text = instructions
         if isinstance(criteria, dict):
-            false_desc = criteria.get("false", "")
-            true_desc = criteria.get("true", "")
+            false_desc = _as_text(criteria.get("false", ""))
+            true_desc = _as_text(criteria.get("true", ""))
             if false_desc or true_desc:
                 q_text = f"{instructions}\nfalse: {false_desc}\ntrue: {true_desc}".strip()
-        res = _MODEL.decide(context=state, choices=["false", "true"], question=q_text)
+        res = _MODEL.decide(context=state_str, choices=["false", "true"], question=q_text)
         p_true = float(res["raw_probabilities"][1])
         return {"type": "noul", "noul": max(0.0, min(1.0, p_true))}
 
     if qtype == "choice":
         raw_opts = q.get("options")
         if isinstance(raw_opts, dict):
-            keys = list(raw_opts.keys())
-            choice_texts = [f"{k}: {v}" if v else str(k) for k, v in raw_opts.items()]
+            keys = [str(k) for k in raw_opts.keys()]
+            choice_texts = [f"{k}: {_as_text(v)}" if v else str(k) for k, v in raw_opts.items()]
         elif isinstance(raw_opts, list):
-            keys = [str(o) for o in raw_opts]
-            choice_texts = keys
+            keys, choice_texts = [], []
+            for o in raw_opts:
+                if isinstance(o, dict):
+                    k = str(o.get("id") or o.get("label") or o.get("name") or o.get("key") or _as_text(o))
+                    desc = _as_text(o.get("description") or o.get("criteria") or o.get("text") or "")
+                    keys.append(k)
+                    choice_texts.append(f"{k}: {desc}" if desc else k)
+                else:
+                    keys.append(str(o))
+                    choice_texts.append(str(o))
         elif isinstance(criteria, dict):
-            keys = list(criteria.keys())
-            choice_texts = [f"{k}: {v}" if v else str(k) for k, v in criteria.items()]
+            keys = [str(k) for k in criteria.keys()]
+            choice_texts = [f"{k}: {_as_text(v)}" if v else str(k) for k, v in criteria.items()]
         else:
             raise HTTPException(status_code=400, detail="choice question missing options/criteria")
 
-        res = _MODEL.decide(context=state, choices=choice_texts[:10], question=instructions)
+        active_keys = keys[:10]
+        res = _MODEL.decide(context=state_str, choices=choice_texts[:10], question=instructions)
         probs = res["raw_probabilities"]
-        best_key = keys[res["best_index"]]
+        prob_map = {k: float(p) for k, p in zip(active_keys, probs)}
+        for extra_k in keys[10:]:
+            prob_map[extra_k] = 0.0
+        best_key = active_keys[res["best_index"]]
         return {
             "type": "choice",
             "choice": best_key,
-            "probabilities": {k: float(p) for k, p in zip(keys[:10], probs)},
+            "probabilities": prob_map,
         }
 
     if qtype == "score":
         if isinstance(criteria, list) and criteria:
             keys = [str(i) for i in range(len(criteria))]
-            choice_texts = [f"{i}: {c}" for i, c in enumerate(criteria)]
+            choice_texts = [f"{i}: {_as_text(c)}" for i, c in enumerate(criteria)]
         elif isinstance(criteria, dict) and criteria:
             keys = [str(k) for k in criteria.keys()]
-            choice_texts = [f"{k}: {v}" for k, v in criteria.items()]
+            choice_texts = [f"{k}: {_as_text(v)}" for k, v in criteria.items()]
         elif isinstance(q.get("options"), list) and q["options"]:
             keys = [str(o) for o in q["options"]]
             choice_texts = keys
@@ -104,12 +126,16 @@ def _solve_systemone_question(state: str, q: dict[str, Any]) -> dict[str, Any]:
             keys = [str(i) for i in range(6)]
             choice_texts = keys
 
-        res = _MODEL.decide(context=state, choices=choice_texts[:10], question=instructions)
+        active_keys = keys[:10]
+        res = _MODEL.decide(context=state_str, choices=choice_texts[:10], question=instructions)
         probs = res["raw_probabilities"]
+        prob_map = {k: float(p) for k, p in zip(active_keys, probs)}
+        for extra_k in keys[10:]:
+            prob_map[extra_k] = 0.0
         return {
             "type": "score",
             "score": int(res["best_index"]),
-            "probabilities": {k: float(p) for k, p in zip(keys[:10], probs)},
+            "probabilities": prob_map,
         }
 
     raise HTTPException(status_code=400, detail=f"Unsupported question type: {qtype}")
