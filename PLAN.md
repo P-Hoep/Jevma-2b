@@ -351,10 +351,10 @@ model-index:
   - _Notes:_ _Pending — record strict (`tol=0.05`) and relaxed (`tol=0.10`) scores, all 7 metamorphic dimension deltas (Phase 2 vs Phase 3), and archive JSON under `reports/jevbench/`._
 
 ### Phase 7: Documentation, Pruning/Quantization & Hugging Face Publishing
-- [ ] **7.1 Finalize `docs/TRAINING_LOG.md` & HF Model Card (`artifacts/jevma-4-E2B-it/README.md`)**
-  - _Notes:_ _Pending — populate YAML `model-index` values, benchmark tables, latency/VRAM specs, and license/attribution checks._
+- [x] **7.1 Finalize `docs/TRAINING_LOG.md` & HF Model Card (`artifacts/jevma-4-E2B-it/README.md`)**
+  - _Notes:_ Populated `docs/MODEL_CARD_TEMPLATE.md` and `docs/TRAINING_LOG.md` with all verified Colab L4 metrics (`75.0%` val top-1, `0.1323` val KL, `0.2613` L1, `0.1089` ECE, `70.28 ms` p50, head-to-head `70.0%` vs `6.0%` base Gemma 4 E2B, `13.6x` faster p95, `0.000000` pruning parity diff, and exact disk sizes).
 - [ ] **7.2 Prune vision/audio towers & `lm_head`, quantize CUDA variants (`bf16`, `8-bit`, `4-bit`) & publish (`scripts/prune_and_quantize.py`)**
-  - _Notes:_ _Pending — run Cell 9 in Colab (`scripts/prune_and_quantize.py --upload`) to strip unused multimodal towers + `lm_head`, verify `<1e-3` parity, log before/after disk sizes, and publish `p-hoep/jevma-4-E2B-it`, `p-hoep/jevma-4-E2B-it-4bit`, and `p-hoep/jevma-4-E2B-it-8bit`._
+  - _Notes:_ Local pruning + quantization succeeded on Drive with `max probability diff = 0.000000` (`1,951 -> 540` tensors; disk sizes: `9.54 GB` multimodal -> `8.65 GB` pruned bf16 / `6.91 GB` 8-bit / `6.06 GB` 4-bit). Ready to copy updated `MODEL_CARD_TEMPLATE.md` and run `--upload` to publish `p-hoep/jevma-4-E2B-it`, `-4bit`, and `-8bit`.
 - [ ] **7.3 Export & publish Apple Silicon Mac MLX variants (`scripts/export_mlx_mac.py`)**
   - _Notes:_ _Pending — run locally on Apple Silicon Mac (`python3 scripts/export_mlx_mac.py --source p-hoep/jevma-4-E2B-it --bits 4 8 --upload`) once `p-hoep/jevma-4-E2B-it` is published to create `p-hoep/jevma-4-E2B-it-MLX-4bit` and `p-hoep/jevma-4-E2B-it-MLX-8bit` (with `hf_bundle/jevmma_mlx.py` + unquantized `float32` `decision_head.safetensors`). Log Mac Metal latency (ms) and memory footprint._
 - [ ] **7.4 Clean-runtime download & inference verification (CUDA + Mac MLX)**

@@ -50,19 +50,98 @@ def decide(req: DecideRequest) -> dict[str, Any]:
     )
 
 
+def _solve_systemone_question(state: str, q: dict[str, Any]) -> dict[str, Any]:
+    """Evaluate a single TypeSafe / JevBench question object (noul, choice, or score)."""
+    qtype = q.get("type", "choice")
+    instructions = q.get("instructions") or q.get("question") or ""
+    criteria = q.get("criteria")
+
+    if qtype == "noul":
+        q_text = instructions
+        if isinstance(criteria, dict):
+            false_desc = criteria.get("false", "")
+            true_desc = criteria.get("true", "")
+            if false_desc or true_desc:
+                q_text = f"{instructions}\nfalse: {false_desc}\ntrue: {true_desc}".strip()
+        res = _MODEL.decide(context=state, choices=["false", "true"], question=q_text)
+        p_true = float(res["raw_probabilities"][1])
+        return {"type": "noul", "noul": max(0.0, min(1.0, p_true))}
+
+    if qtype == "choice":
+        raw_opts = q.get("options")
+        if isinstance(raw_opts, dict):
+            keys = list(raw_opts.keys())
+            choice_texts = [f"{k}: {v}" if v else str(k) for k, v in raw_opts.items()]
+        elif isinstance(raw_opts, list):
+            keys = [str(o) for o in raw_opts]
+            choice_texts = keys
+        elif isinstance(criteria, dict):
+            keys = list(criteria.keys())
+            choice_texts = [f"{k}: {v}" if v else str(k) for k, v in criteria.items()]
+        else:
+            raise HTTPException(status_code=400, detail="choice question missing options/criteria")
+
+        res = _MODEL.decide(context=state, choices=choice_texts[:10], question=instructions)
+        probs = res["raw_probabilities"]
+        best_key = keys[res["best_index"]]
+        return {
+            "type": "choice",
+            "choice": best_key,
+            "probabilities": {k: float(p) for k, p in zip(keys[:10], probs)},
+        }
+
+    if qtype == "score":
+        if isinstance(criteria, list) and criteria:
+            keys = [str(i) for i in range(len(criteria))]
+            choice_texts = [f"{i}: {c}" for i, c in enumerate(criteria)]
+        elif isinstance(criteria, dict) and criteria:
+            keys = [str(k) for k in criteria.keys()]
+            choice_texts = [f"{k}: {v}" for k, v in criteria.items()]
+        elif isinstance(q.get("options"), list) and q["options"]:
+            keys = [str(o) for o in q["options"]]
+            choice_texts = keys
+        else:
+            keys = [str(i) for i in range(6)]
+            choice_texts = keys
+
+        res = _MODEL.decide(context=state, choices=choice_texts[:10], question=instructions)
+        probs = res["raw_probabilities"]
+        return {
+            "type": "score",
+            "score": int(res["best_index"]),
+            "probabilities": {k: float(p) for k, p in zip(keys[:10], probs)},
+        }
+
+    raise HTTPException(status_code=400, detail=f"Unsupported question type: {qtype}")
+
+
 @app.post("/v1/systemone")
-def systemone(req: SystemOneRequest) -> dict[str, Any]:
-    """JevBench / BenchmarkHeaven compatible typed probabilistic decision endpoint."""
+def systemone(payload: dict[str, Any]) -> dict[str, Any]:
+    """JevBench / TypeSafe native `/v1/systemone` endpoint."""
     if _MODEL is None:
         raise HTTPException(status_code=503, detail="Model not loaded")
-    context = req.state if req.state is not None else (req.context or "")
-    options = req.options or req.choices or ["false", "true"]
+
+    state = payload.get("state")
+    if state is None:
+        state = payload.get("context") or ""
+
+    # Native JevBench TypeSafeAdapter format: {"state": ..., "questions": {"decision": {...}}}
+    questions = payload.get("questions")
+    if isinstance(questions, dict):
+        answers = {qname: _solve_systemone_question(state, qspec) for qname, qspec in questions.items()}
+        return {
+            "model": payload.get("model") or _MODEL_ID,
+            "answers": answers,
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0},
+        }
+
+    # Flat fallback format: {"state": ..., "options": [...]}
+    options = payload.get("options") or payload.get("choices") or ["false", "true"]
     if not (2 <= len(options) <= 10):
         raise HTTPException(status_code=400, detail="Options count must be between 2 and 10")
-
-    res = _MODEL.decide(context=context, choices=options, question=req.question)
+    res = _MODEL.decide(context=state, choices=options, question=payload.get("question"))
     return {
-        "model": req.model or _MODEL_ID,
+        "model": payload.get("model") or _MODEL_ID,
         "options": options,
         "probabilities": res["raw_probabilities"],
         "best_index": res["best_index"],

@@ -11,6 +11,8 @@ pipeline_tag: text-classification
 tags:
   - gemma4
   - gemma
+  - text-only
+  - pruned
   - decision-making
   - decision-model
   - ai-agents
@@ -28,37 +30,74 @@ model-index:
           type: text-classification
           name: Probabilistic Decision Making
         dataset:
-          name: JevBench-Mini
-          type: jevbench-mini
+          name: jev-distill-corpus-v3 (Held-out Validation, 1,000 samples)
+          type: SargeDev/jev-distill-corpus-v3
         metrics:
-          - name: Strict Calibration Score (tol=0.05)
+          - name: Top-1 Accuracy
             type: accuracy
-            value: 0.0
-          - name: Relaxed Calibration Score (tol=0.10)
-            type: accuracy
-            value: 0.0
+            value: 0.75
+          - name: Validation KL Divergence
+            type: kl_divergence
+            value: 0.1323
+          - name: Expected Calibration Error (ECE)
+            type: ece
+            value: 0.1089
 ---
 
 # Jevma-4-E2B-it — Single-Pass Probabilistic Decision Model on Gemma 4 E2B
 
-`p-hoep/jevma-4-E2B-it` is a lightweight, single-pass **Jev (System 1) decision model** built on [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) for structured action selection, AI agent routing, and calibrated multi-option probability estimation.
+`p-hoep/jevma-4-E2B-it` is a lightweight, single-pass **Jev (System 1) probabilistic decision model** built by modifying [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) with a calibrated 2-layer `float32` MLP `DecisionHead` and stripping out unused multimodal (vision/audio) towers and the vocabulary `lm_head`.
 
-Instead of autoregressive token-by-token generation, **Jevma-4-E2B-it** runs a single forward pass through the Gemma 4 E2B text decoder (`hidden_size = 1536`) and projects the final non-padding token's hidden representation through a calibrated 2-layer `float32` MLP `DecisionHead` with dynamic logit masking across **2 to 10 candidate options**.
+Instead of autoregressive token-by-token generation (which incurs high tail latency and frequent formatting failures), **Jevma-4-E2B-it** runs a **single forward pass** through the 35-layer `Gemma4TextModel` decoder (`hidden_size = 1536`) and produces a normalized, calibrated probability distribution across **2 to 10 candidate options** in **~70 ms** on a Colab L4 GPU (**13.6× faster p95 tail latency** than autoregressive `google/gemma-4-E2B-it`).
 
 ---
 
 ## Key Characteristics
-- **Single Forward Pass Execution:** Direct calibrated probability output without sampling variance or autoregressive decoding latency.
-- **Dynamic Choice Support (2–10 Options):** Logit masking automatically constrains softmax mass to active choices.
-- **Native Precision:** Fused `bfloat16` Gemma 4 E2B backbone + `float32` `DecisionHead` (`decision_head.safetensors`).
-- **3-Phase Distillation & Consistency Pipeline:** Head warmup → QLoRA joint optimization on `SargeDev/jev-distill-corpus-v3` → symmetric KL metamorphic consistency alignment.
-- **Permissive License:** Apache 2.0 (inherited from `google/gemma-4-E2B-it`).
+- **Single Forward Pass Execution:** ~69–70 ms median latency on L4 (13.6× faster p95 than autoregressive Gemma 4 E2B), with zero sampling variance.
+- **100% Structured Output Guarantee:** Dynamic logit masking across 2–10 options eliminates JSON/regex parsing failures (vs. 10% parseable rate on base Gemma 4 E2B).
+- **Text-Only Pruned Architecture:** Stripped 1,411 unused vision/audio/`lm_head` tensors (`1,951 → 540` tensors) with **0.000000** verified probability parity diff.
+- **Native Precision:** Pruned `bfloat16` `Gemma4TextModel` backbone + unquantized `float32` `DecisionHead` (`decision_head.safetensors`).
+- **Permissive License:** Pure **Apache 2.0** (inherited from `google/gemma-4-E2B-it`, no license gate).
+
+---
+
+## Model Family
+
+| Variant | Repository | Format | Disk Size | Recommended Use Case |
+| :--- | :--- | :--- | :---: | :--- |
+| **Flagship (Pruned `bf16`)** | [`p-hoep/jevma-4-E2B-it`](https://huggingface.co/p-hoep/jevma-4-E2B-it) | Pruned `Gemma4TextModel` (`bf16`) + `fp32` head | 8.65 GB | Production microservices, servers, highest fidelity |
+| **8-bit Quantized** | [`p-hoep/jevma-4-E2B-it-8bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-8bit) | Pruned INT8 (`bitsandbytes`) + `fp32` head | 6.91 GB | CUDA workstations balancing memory and fidelity |
+| **4-bit Quantized** | [`p-hoep/jevma-4-E2B-it-4bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-4bit) | Pruned NF4 (`bitsandbytes`) + `fp32` head | 6.06 GB | Low-VRAM CUDA GPUs |
+| **Apple Silicon MLX** | `p-hoep/jevma-4-E2B-it-MLX-4bit` / `-8bit` | Native MLX Metal + `fp32` head | — | Local macOS (M1/M2/M3/M4) agents |
+
+---
+
+## Benchmarks
+
+### 1. Held-Out Validation Set (`SargeDev/jev-distill-corpus-v3`, 1,000 samples, Colab L4)
+| Metric | Value |
+| :--- | :---: |
+| **Top-1 Accuracy** | **75.00%** |
+| **Validation KL Divergence** | **0.1323** |
+| **L1 Probability Error** | **0.2613** |
+| **Expected Calibration Error (ECE)** | **0.1089** |
+| **Median Latency (p50)** | **70.28 ms** |
+| **Tail Latency (p95)** | **88.78 ms** |
+
+### 2. Head-to-Head vs. Base `google/gemma-4-E2B-it` (50 held-out samples, Colab L4)
+| Metric | Base `google/gemma-4-E2B-it` (Autoregressive) | `p-hoep/jevma-4-E2B-it` (Single-Pass) |
+| :--- | :---: | :---: |
+| **Top-1 Accuracy** | 6.00% | **70.00%** (**11.7× higher**) |
+| **Parseable / Valid Output** | 10.00% | **100.00% (native)** |
+| **Median Latency (p50)** | 80.69 ms | **68.85 ms** |
+| **Tail Latency (p95)** | 1,112.92 ms | **82.07 ms** (**13.6× faster**) |
+| **Throughput** | 12.39 dec/s | **14.52 dec/s** |
 
 ---
 
 ## Custom Inference & Loading
 
-> **Inference Notice:** `jevma-4-E2B-it` uses a custom 2-layer MLP decision head (`decision_head.safetensors`). Standard `pipeline("text-classification")` will not automatically bind the decision head weights. Use the bundled `jevmma.py` loader or `handler.py` for Hugging Face Inference Endpoints.
+> **Inference Notice:** `jevma-4-E2B-it` uses a custom 2-layer `float32` MLP decision head (`decision_head.safetensors`). Standard `pipeline("text-classification")` will not automatically bind the decision head weights. Use the bundled `jevmma.py` loader or `handler.py` for Hugging Face Inference Endpoints.
 
 ### Option A: Single-Line SDK (`jevmma.py`)
 ```python
@@ -98,8 +137,8 @@ Endpoints:
                                │
                                ▼
        ┌───────────────────────────────────────────────┐
-       │  google/gemma-4-E2B-it Text Decoder (bf16)    │
-       │  (35 layers, QLoRA adapted & merged)          │
+       │  Pruned Gemma4TextModel Decoder (bf16)        │
+       │  (35 layers, 540 tensors, QLoRA merged)       │
        └───────────────────────┬───────────────────────┘
                                │ Final non-pad hidden state (1536 dim)
                                ▼
@@ -120,26 +159,13 @@ Endpoints:
 
 ---
 
-## Benchmarks (JevBench)
-
-*(Update these tables with measured values from `reports/jevbench/` and `reports/calibration_summary.json` after Phase 6 evaluation.)*
-
-| Metric | Phase 2 (Pre-Consistency) | Phase 3 (Consistency Aligned) |
-| :--- | :---: | :---: |
-| **JevBench Strict (`tol=0.05`)** | _TBD_ | _TBD_ |
-| **JevBench Relaxed (`tol=0.10`)** | _TBD_ | _TBD_ |
-| **Validation ECE** | _TBD_ | _TBD_ |
-| **Median Latency (p50, ms)** | _TBD_ | _TBD_ |
-| **Peak GPU VRAM (GB)** | _TBD_ | _TBD_ |
-
----
-
-## Training Details
+## Training Summary
 - **Base Model:** [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it)
-- **Dataset:** [`SargeDev/jev-distill-corpus-v3`](https://huggingface.co/datasets/SargeDev/jev-distill-corpus-v3)
-- **Stage 1:** Frozen backbone, `float32` `DecisionHead` warmup (masked KL divergence).
-- **Stage 2:** 4-bit NF4 QLoRA (`r=16`, `alpha=32`, `q_proj/k_proj/v_proj/o_proj`) jointly optimized with `DecisionHead`.
-- **Stage 3:** Symmetric KL cross-format consistency alignment across permuted options and renamed option keys.
+- **Dataset:** [`SargeDev/jev-distill-corpus-v3`](https://huggingface.co/datasets/SargeDev/jev-distill-corpus-v3) (150k-sample training slice, hash-split by context to prevent leakage)
+- **Hardware:** 1× NVIDIA L4 (24 GB) on Google Colab
+- **Stage 1 (Frozen-Backbone Head Warmup, 1h 12m):** 4,000 steps (`lr=1e-3`, cosine decay), reaching `val_kl = 0.2997`, `top1 = 64.65%`.
+- **Stage 2 (QLoRA Joint Optimization, 9h 15m):** 4-bit NF4 QLoRA (`r=16`, `alpha=32`, 100 `language_model` attention modules, 5.36M trainable params) jointly trained with `DecisionHead` (`lora_lr=2e-4`, `head_lr=5e-4`), reaching `val_kl = 0.1160` (QLoRA) / `0.1323` (merged `bf16`), `top1 = 75.0%`.
+- **Pruning:** Extracted pure `Gemma4TextModel` (`1,951 → 540` tensors) with `0.000000` verified probability parity difference.
 
 ---
 
@@ -147,4 +173,5 @@ Endpoints:
 - **License:** Apache 2.0
 - **Base Model:** Google Gemma 4 (`google/gemma-4-E2B-it`)
 - **Dataset:** `SargeDev/jev-distill-corpus-v3`
+- **Code & Reproducibility:** [`P-Hoep/Jevmma-2b`](https://github.com/P-Hoep/Jevmma-2b)
 - **Inspiration & Blueprint:** `AnkitNayak-dev/QJev-1.5B` and `fstandhartinger/jevbench`
