@@ -8,6 +8,8 @@ import gc
 import json
 import logging
 import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -190,192 +192,204 @@ def benchmark_onnx_model(
     }
 
 
+TEST_CASES = [
+    (
+        "Production database primary replica CPU reached 100% and connection pool is exhausted.",
+        [
+            "Trigger immediate automated failover to standby replica",
+            "Restart the primary database daemon immediately",
+            "Double connection pool limits without scaling compute",
+            "Silence alerts and monitor for next 15 minutes",
+        ],
+    ),
+    (
+        "Policy: refunds require a receipt and purchase within 30 days. Bought 12 days ago, no receipt.",
+        ["false", "true"],
+    ),
+    (
+        "API gateway latency spiked from 25ms to 900ms during peak checkout traffic.",
+        ["Auto-scale compute nodes and enable caching", "Throttle traffic with HTTP 429", "Ignore latency spike"],
+    ),
+]
+
+
+def _load_summary(summary_path: Path) -> dict:
+    if summary_path.exists():
+        try:
+            return json.loads(summary_path.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+    return {}
+
+
+def _save_summary(summary_path: Path, results: dict) -> None:
+    summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-model", type=str, default="p-hoep/jevma-4-E2B-it-L25")
     parser.add_argument("--out-root", type=str, default="artifacts/browser_quants_L25")
     parser.add_argument("--skip-q8", action="store_true")
     parser.add_argument("--skip-fp16", action="store_true")
+    parser.add_argument(
+        "--stage",
+        type=str,
+        default="all",
+        choices=["all", "export_fp16", "q4", "q8", "fp16"],
+        help="Run all stages in isolated subprocesses (12 GB RAM safe) or a single stage.",
+    )
     args = parser.parse_args()
+
+    out_root = Path(args.out_root)
+    out_root.mkdir(parents=True, exist_ok=True)
+    fp16_staging_dir = Path("/tmp/jevmma_onnx_fp16_staging")
+    ref_probs_path = fp16_staging_dir / "ref_probs.json"
+    fp16_onnx = fp16_staging_dir / "model.onnx"
+    summary_path = out_root / "browser_quants_summary.json"
+
+    # Orchestrator mode: run each heavy stage in its own fresh Python subprocess so OS reclaims 100% RAM!
+    if args.stage == "all":
+        stages = ["export_fp16", "q4"]
+        if not args.skip_q8:
+            stages.append("q8")
+        if not args.skip_fp16:
+            stages.append("fp16")
+        for st in stages:
+            print(f"\n>>> Running isolated stage [{st}] (fresh process for 12 GB RAM safety)...")
+            cmd = [
+                sys.executable,
+                str(Path(__file__).resolve()),
+                "--source-model", args.source_model,
+                "--out-root", str(out_root),
+                "--stage", st,
+            ]
+            subprocess.run(cmd, check=True)
+
+        shutil.rmtree(fp16_staging_dir, ignore_errors=True)
+        results = _load_summary(summary_path)
+        print("\n" + "=" * 86)
+        print(f"{'Variant':<18} | {'Disk GB':>8} | {'Top-1 Parity':>12} | {'Max Prob Diff':>13} | {'p50 ms':>10}")
+        print("-" * 86)
+        for name, r in results.items():
+            print(f"{name:<18} | {r['disk_gb']:>8.2f} | {r['top1_parity']*100:>11.1f}% | {r['max_prob_diff']:>13.5f} | {r['p50_ms']:>10.2f}")
+        print("=" * 86)
+        print(f"\nSaved all browser quants to: {out_root}")
+        return
 
     # Silence noisy graph-optimization INFO logs in Colab/terminal output
     for logger_name in ("onnx_ir", "onnxscript", "torch.onnx"):
         logging.getLogger(logger_name).setLevel(logging.WARNING)
 
-    from onnxruntime.quantization import quant_utils
-    from onnxruntime.quantization.matmul_nbits_quantizer import (
-        DefaultWeightOnlyQuantConfig,
-        MatMulNBitsQuantizer,
-    )
-
-    out_root = Path(args.out_root)
-    # Keep temporary staging on fast local disk (/tmp) rather than slow Google Drive FUSE
-    fp16_staging_dir = Path("/tmp/jevmma_onnx_fp16_staging")
-    shutil.rmtree(fp16_staging_dir, ignore_errors=True)
-    fp16_dir = out_root / "onnx_fp16"
-    q8_dir = out_root / "onnx_q8"
-    q4_dir = out_root / "onnx_q4_webgpu"
-    for d in (out_root, fp16_staging_dir, q4_dir):
-        d.mkdir(parents=True, exist_ok=True)
-
-    test_cases = [
-        (
-            "Production database primary replica CPU reached 100% and connection pool is exhausted.",
-            [
-                "Trigger immediate automated failover to standby replica",
-                "Restart the primary database daemon immediately",
-                "Double connection pool limits without scaling compute",
-                "Silence alerts and monitor for next 15 minutes",
-            ],
-        ),
-        (
-            "Policy: refunds require a receipt and purchase within 30 days. Bought 12 days ago, no receipt.",
-            ["false", "true"],
-        ),
-        (
-            "API gateway latency spiked from 25ms to 900ms during peak checkout traffic.",
-            ["Auto-scale compute nodes and enable caching", "Throttle traffic with HTTP 429", "Ignore latency spike"],
-        ),
-    ]
-
-    # 1. Load PyTorch model in float16 (fits cleanly in 12.7 GB Colab T4 RAM, native for WebGPU Q4F16!)
-    print(f"Loading {args.source_model} in float16 for memory-efficient ONNX export...")
     tokenizer = AutoTokenizer.from_pretrained(args.source_model)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    export_device = "cuda" if torch.cuda.is_available() else "cpu"
-    backbone = AutoModel.from_pretrained(
-        args.source_model,
-        dtype=torch.float16,
-        attn_implementation="eager",
-        low_cpu_mem_usage=True,
-    ).to(export_device).eval()
-    head = DecisionHead.from_pretrained(args.source_model, device=export_device).eval()
-    wrapper = JevmaOnnxWrapper(backbone, head).eval()
+    if args.stage == "export_fp16":
+        shutil.rmtree(fp16_staging_dir, ignore_errors=True)
+        fp16_staging_dir.mkdir(parents=True, exist_ok=True)
+        print(f"Loading {args.source_model} in float16 for memory-efficient ONNX export...")
+        export_device = "cuda" if torch.cuda.is_available() else "cpu"
+        backbone = AutoModel.from_pretrained(
+            args.source_model,
+            dtype=torch.float16,
+            attn_implementation="eager",
+            low_cpu_mem_usage=True,
+        ).to(export_device).eval()
+        head = DecisionHead.from_pretrained(args.source_model, device=export_device).eval()
+        wrapper = JevmaOnnxWrapper(backbone, head).eval()
 
-    ref_probs = []
-    with torch.no_grad():
-        for ctx, choices in test_cases:
-            enc = tokenizer(format_decision_prompt(ctx, choices, use_gemma_turns=True), return_tensors="pt")
-            logits = wrapper(enc["input_ids"].to(export_device), enc["attention_mask"].to(export_device))[0, : len(choices)]
-            ref_probs.append(torch.softmax(logits.float(), dim=-1).cpu().numpy())
+        ref_probs = []
+        with torch.no_grad():
+            for ctx, choices in TEST_CASES:
+                enc = tokenizer(format_decision_prompt(ctx, choices, use_gemma_turns=True), return_tensors="pt")
+                logits = wrapper(enc["input_ids"].to(export_device), enc["attention_mask"].to(export_device))[0, : len(choices)]
+                ref_probs.append(torch.softmax(logits.float(), dim=-1).cpu().numpy().tolist())
+        ref_probs_path.write_text(json.dumps(ref_probs), encoding="utf-8")
 
-    # 2. Export unified FP16 ONNX graph (with float32 DecisionHead!) to fast local /tmp
-    fp16_onnx = fp16_staging_dir / "model.onnx"
-    print(f"Exporting unified FP16 ONNX graph on {export_device} to {fp16_onnx}...")
-    dummy_enc = tokenizer(format_decision_prompt(test_cases[0][0], test_cases[0][1]), return_tensors="pt")
-    torch.onnx.export(
-        wrapper,
-        (dummy_enc["input_ids"].to(export_device), dummy_enc["attention_mask"].to(export_device)),
-        str(fp16_onnx),
-        input_names=["input_ids", "attention_mask"],
-        output_names=["logits"],
-        dynamic_axes={
-            "input_ids": {0: "batch_size", 1: "seq_len"},
-            "attention_mask": {0: "batch_size", 1: "seq_len"},
-            "logits": {0: "batch_size"},
-        },
-        opset_version=18,
-        do_constant_folding=True,
-    )
-    print(f"Exported base FP16 ONNX ({dir_size_gb(fp16_staging_dir):.2f} GB)")
+        print(f"Exporting unified FP16 ONNX graph on {export_device} to {fp16_onnx}...")
+        dummy_enc = tokenizer(format_decision_prompt(TEST_CASES[0][0], TEST_CASES[0][1]), return_tensors="pt")
+        torch.onnx.export(
+            wrapper,
+            (dummy_enc["input_ids"].to(export_device), dummy_enc["attention_mask"].to(export_device)),
+            str(fp16_onnx),
+            input_names=["input_ids", "attention_mask"],
+            output_names=["logits"],
+            dynamic_axes={
+                "input_ids": {0: "batch_size", 1: "seq_len"},
+                "attention_mask": {0: "batch_size", 1: "seq_len"},
+                "logits": {0: "batch_size"},
+            },
+            opset_version=18,
+            do_constant_folding=True,
+        )
+        print(f"Exported base FP16 ONNX ({dir_size_gb(fp16_staging_dir):.2f} GB)")
+        return
 
-    del wrapper, backbone, head
-    gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-
-    results = {}
-    summary_path = out_root / "browser_quants_summary.json"
+    ref_probs = [np.array(p, dtype=np.float32) for p in json.loads(ref_probs_path.read_text(encoding="utf-8"))]
     demo_template = Path(__file__).resolve().parent.parent / "hf_bundle" / "demo_browser.html"
     demo_html = demo_template.read_text(encoding="utf-8") if demo_template.exists() else BROWSER_DEMO_HTML
+    results = _load_summary(summary_path)
 
-    # 3. Quantize to Q4F16 WebGPU (MatMul + Gather embeddings -> 4-bit, keeping DecisionHead out_proj unquantized!)
-    print(f"\n[1/3] Quantizing to Browser WebGPU Q4F16 (MatMul + Gather) -> {q4_dir}...")
-    shutil.rmtree(q4_dir, ignore_errors=True)
-    q4_dir.mkdir(parents=True, exist_ok=True)
-    q4_onnx = q4_dir / "model.onnx"
-    q4_config = DefaultWeightOnlyQuantConfig(
-        block_size=32,
-        is_symmetric=True,
-        accuracy_level=4,
-        quant_format=quant_utils.QuantFormat.QOperator,
-        op_types_to_quantize=("MatMul", "Gather"),
-        quant_axes=(("MatMul", 0), ("Gather", 1)),
-        bits=4,
-    )
-    quantizer = MatMulNBitsQuantizer(
-        model=str(fp16_onnx),
-        bits=4,
-        block_size=32,
-        is_symmetric=True,
-        accuracy_level=4,
-        nodes_to_exclude=["out_proj"],
-        algo_config=q4_config,
-    )
-    quantizer.process()
-    quantizer.model.save_model_to_file(str(q4_onnx), use_external_data_format=True)
-    tokenizer.save_pretrained(q4_dir)
-    (q4_dir / "demo_browser.html").write_text(demo_html, encoding="utf-8")
-    results["onnx_q4_webgpu"] = benchmark_onnx_model(q4_onnx, tokenizer, test_cases, ref_probs)
-    summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
-    print("  Q4 WebGPU result:", results["onnx_q4_webgpu"])
+    if args.stage in ("q4", "q8"):
+        from onnxruntime.quantization import quant_utils
+        from onnxruntime.quantization.matmul_nbits_quantizer import (
+            DefaultWeightOnlyQuantConfig,
+            MatMulNBitsQuantizer,
+        )
 
-    # 4. Quantize to Weight-Only Q8F16 (MatMul + Gather embeddings -> 8-bit, WebGPU + CPU compatible)
-    if not args.skip_q8:
-        print(f"\n[2/3] Quantizing to Weight-Only Q8F16 (MatMul + Gather) -> {q8_dir}...")
-        shutil.rmtree(q8_dir, ignore_errors=True)
-        q8_dir.mkdir(parents=True, exist_ok=True)
-        q8_onnx = q8_dir / "model.onnx"
-        q8_config = DefaultWeightOnlyQuantConfig(
+        bits = 4 if args.stage == "q4" else 8
+        key_name = "onnx_q4_webgpu" if bits == 4 else "onnx_q8"
+        target_dir = out_root / key_name
+        print(f"\nQuantizing to {key_name} ({bits}-bit MatMul + Gather) -> {target_dir}...")
+        shutil.rmtree(target_dir, ignore_errors=True)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_onnx = target_dir / "model.onnx"
+
+        q_config = DefaultWeightOnlyQuantConfig(
             block_size=32,
             is_symmetric=True,
             accuracy_level=4,
             quant_format=quant_utils.QuantFormat.QOperator,
             op_types_to_quantize=("MatMul", "Gather"),
             quant_axes=(("MatMul", 0), ("Gather", 1)),
-            bits=8,
+            bits=bits,
         )
-        q8_quantizer = MatMulNBitsQuantizer(
+        quantizer = MatMulNBitsQuantizer(
             model=str(fp16_onnx),
-            bits=8,
+            bits=bits,
             block_size=32,
             is_symmetric=True,
             accuracy_level=4,
             nodes_to_exclude=["out_proj"],
-            algo_config=q8_config,
+            algo_config=q_config,
         )
-        q8_quantizer.process()
-        q8_quantizer.model.save_model_to_file(str(q8_onnx), use_external_data_format=True)
-        tokenizer.save_pretrained(q8_dir)
-        (q8_dir / "demo_browser.html").write_text(demo_html, encoding="utf-8")
-        results["onnx_q8"] = benchmark_onnx_model(q8_onnx, tokenizer, test_cases, ref_probs)
-        summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
-        print("  Q8 result:", results["onnx_q8"])
+        quantizer.process()
+        quantizer.model.save_model_to_file(str(target_onnx), use_external_data_format=True)
+        # Release the 6.2 GB FP16 proto BEFORE loading ONNX Runtime session!
+        del quantizer
+        gc.collect()
 
-    # 5. Copy FP16 ONNX directly to Drive (already exported in FP16!)
-    if not args.skip_fp16:
-        print(f"\n[3/3] Saving FP16 ONNX to {fp16_dir}...")
+        tokenizer.save_pretrained(target_dir)
+        (target_dir / "demo_browser.html").write_text(demo_html, encoding="utf-8")
+        results[key_name] = benchmark_onnx_model(target_onnx, tokenizer, TEST_CASES, ref_probs)
+        _save_summary(summary_path, results)
+        print(f"  {key_name} result:", results[key_name])
+        return
+
+    if args.stage == "fp16":
+        fp16_dir = out_root / "onnx_fp16"
+        print(f"\nSaving FP16 ONNX to {fp16_dir}...")
         shutil.rmtree(fp16_dir, ignore_errors=True)
-        shutil.copytree(fp16_staging_dir, fp16_dir)
+        fp16_dir.mkdir(parents=True, exist_ok=True)
+        for item in fp16_staging_dir.iterdir():
+            if item.name == "ref_probs.json":
+                continue
+            shutil.copy2(item, fp16_dir / item.name)
         tokenizer.save_pretrained(fp16_dir)
-        results["onnx_fp16"] = benchmark_onnx_model(fp16_dir / "model.onnx", tokenizer, test_cases, ref_probs)
-        summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+        results["onnx_fp16"] = benchmark_onnx_model(fp16_dir / "model.onnx", tokenizer, TEST_CASES, ref_probs)
+        _save_summary(summary_path, results)
         print("  FP16 result:", results["onnx_fp16"])
-
-    # Clean up temporary local /tmp staging
-    shutil.rmtree(fp16_staging_dir, ignore_errors=True)
-
-    summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
-
-    print("\n" + "=" * 86)
-    print(f"{'Variant':<18} | {'Disk GB':>8} | {'Top-1 Parity':>12} | {'Max Prob Diff':>13} | {'p50 ms':>10}")
-    print("-" * 86)
-    for name, r in results.items():
-        print(f"{name:<18} | {r['disk_gb']:>8.2f} | {r['top1_parity']*100:>11.1f}% | {r['max_prob_diff']:>13.5f} | {r['p50_ms']:>10.2f}")
-    print("=" * 86)
-    print(f"\nSaved all browser quants & demo_browser.html to: {out_root}")
 
 
 if __name__ == "__main__":

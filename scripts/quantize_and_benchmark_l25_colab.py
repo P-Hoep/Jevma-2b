@@ -57,6 +57,7 @@ def export_cuda_quants(source_model: str, out_root: Path, repo_root: Path) -> No
             source_model,
             quantization_config=bnb_cfg,
             device_map="auto",
+            low_cpu_mem_usage=True,
         )
         model.save_pretrained(target_dir, safe_serialization=True)
         tokenizer.save_pretrained(target_dir)
