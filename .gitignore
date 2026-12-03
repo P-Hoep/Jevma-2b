@@ -12,7 +12,9 @@ wandb/
 *.log
 .DS_Store
 
-# jevbench: keep summary.json + manifest.json, ignore per-task answers
-reports/jevbench/*/raw/
-reports/jevbench/*/results.jsonl
-reports/jevbench/*/ledger.jsonl
+# jevbench: keep summary/report/manifest files, ignore all per-task answers at any depth
+reports/jevbench/**/raw/
+reports/jevbench/**/results.jsonl
+reports/jevbench/**/ledger.jsonl
+reports/jevbench/**/server.log
+reports/jevbench/l25_mlx/jevma-*/
