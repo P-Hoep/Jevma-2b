@@ -1,0 +1,21 @@
+{
+  "adapter": "typesafe",
+  "charged_usd": 0.0,
+  "cost_basis": null,
+  "dataset_hash": "914276022fa5f0ea70e4231f2af98e68c67b274b61bea8c440b33890401cd2f9",
+  "delay_s": 0.0,
+  "endpoint": "http://127.0.0.1:8200",
+  "finished_utc": "2026-12-03T09:04:39.763401+00:00",
+  "key_env_used": true,
+  "n_attempted": 72,
+  "n_planned": 72,
+  "price_input_per_m": 0.0,
+  "price_output_per_m": 0.0,
+  "request_options": {},
+  "requested_model": "jevma-4-E2B-it-L25-MLX-4bit",
+  "resolved_models": [
+    "jevma-4-E2B-it-L25-MLX-4bit"
+  ],
+  "run_label": "jevma-4-E2B-it-L25-MLX-4bit",
+  "started_utc": "2026-12-03T09:03:55.825039+00:00"
+}

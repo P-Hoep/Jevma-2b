@@ -68,8 +68,8 @@ export function legalMoves(level: Level, s: State): Move[] {
       continue;
     }
     const beyond: Vec = [to[0] + dx, to[1] + dy];
-    // A block can't be pushed into a wall, another block, or onto the exit (keeps the exit clear).
-    if (!free(beyond) || blocks.has(key(beyond)) || eq(beyond, level.exit)) continue;
+    // A block can be pushed unless the cell behind it is a wall, another block, or off the board.
+    if (!free(beyond) || blocks.has(key(beyond))) continue;
     moves.push({ dir, push: true, next: { player: to, blocks: s.blocks.map((b) => (eq(b, to) ? beyond : b)) } });
   }
   return moves;
@@ -139,7 +139,7 @@ export function generateLevel(difficulty: Difficulty, seed: number): Level {
 export const randomSeed = () => 1 + Math.floor(Math.random() * 99_999);
 
 /** The prompt pieces for one move, in the same JSON-state style as the Snake preset. */
-export function movePrompt(level: Level, s: State, options: Move[]) {
+export function movePrompt(level: Level, s: State, options: Move[], path: Vec[] = [s.player]) {
   const context = JSON.stringify({
     game: 'block_escape',
     coordinates: 'x increases right; y increases down; walls are outside the board',
@@ -150,11 +150,16 @@ export function movePrompt(level: Level, s: State, options: Move[]) {
     exit_offset: [level.exit[0] - s.player[0], level.exit[1] - s.player[1]],
     blocks: s.blocks,
     walls: level.walls,
+    recent_positions: path.slice(-6),
   });
-  // Wording chosen by benchmark (172 positions, 2026-12-03): mirrors the Snake preset's question style and beat the
-  // previous phrasing in both rounds. Adding an ASCII board or spelling out the exit direction in words did not help.
+  // Wording chosen by benchmark (172 positions, 2026-12-03): mirrors the Snake preset's question style.
   const question =
     'Choose a direction to move the player toward the exit and escape. Walking into a block pushes it one cell if the cell behind it is free; walls and the board edge stop movement.';
-  const choices = options.map((m) => (m.push ? `${m.dir} (push block)` : m.dir));
+  // Full-game benchmark (60 levels, MLX 4-bit, 2026-12-03): naming where each move lands plus recent_positions escaped
+  // 56/60 vs 52/60 for bare directions. An ASCII board, neighbour labels, or walking distance around walls did worse.
+  const dist = (p: Vec) => Math.abs(level.exit[0] - p[0]) + Math.abs(level.exit[1] - p[1]);
+  const choices = options.map(
+    (m) => `${m.dir}${m.push ? ' (push block)' : ''} → player at [${m.next.player.join(', ')}], ${dist(m.next.player)} steps from exit`,
+  );
   return { context, question, choices };
 }

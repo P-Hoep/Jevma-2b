@@ -163,6 +163,8 @@ export default function Playground() {
       try {
         await ensureLoaded();
         setStatus('running');
+        // Let the browser paint the spinner and start its animation before inference occupies the main thread.
+        await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
         const res = await engine.decide({
           context: job.context,
           choices: job.choices,
@@ -212,6 +214,7 @@ export default function Playground() {
     setQuestion(p.question);
     setCriteria(crit);
     setKeyStyle('alpha');
+    setRun(null);
     if (p.kind === 'choice') setChoices(p.choices);
     if (p.kind === 'score') setScaleMax(p.choices.length - 1);
     if (autoRun && engine.ready && !busy)
@@ -472,7 +475,15 @@ export default function Playground() {
         </section>
 
         <section className="pg-result">
-          {status === 'loading' ? <LoadingState progress={progress} /> : run ? <ResultView run={run} /> : <EmptyState />}
+          {status === 'loading' ? (
+            <LoadingState progress={progress} />
+          ) : status === 'running' ? (
+            <RunningState backend={engine.backend} />
+          ) : run ? (
+            <ResultView run={run} />
+          ) : (
+            <EmptyState />
+          )}
         </section>
       </div>
     </div>
@@ -527,6 +538,16 @@ function EmptyState() {
         Choose a scenario, or pick a task type and write your own. The 2.07 GB model downloads once from Hugging Face, is
         cached in your browser, and executes locally via WebGPU.
       </p>
+    </div>
+  );
+}
+
+function RunningState({ backend }: { backend: string | null }) {
+  return (
+    <div className="empty running-state" role="status" aria-live="polite">
+      <span className="spinner spinner-lg" />
+      <h3>Scoring options…</h3>
+      <p className="muted small mono">One forward pass on {backend ?? 'device'}</p>
     </div>
   );
 }

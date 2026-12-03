@@ -14,15 +14,20 @@ import {
   type Level,
   type Move,
   type State,
+  type Vec,
 } from '../game/blockEscape';
 
 type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'won' | 'stuck';
 
 interface Turn {
   n: number;
+  /** Player position the options were computed from (the board has already moved on when this is shown). */
+  from: [number, number];
   options: string[];
   probs: number[];
   pick: number;
+  /** Options the guards ruled out (dead end or revisiting a position); the pick is the model's best remaining one. */
+  ruledOut: boolean[];
   forced: boolean;
   latencyMs: number;
   /** Exact text the tokenizer received (null when only one move was possible and the model wasn't asked). */
@@ -57,6 +62,7 @@ export default function BlockEscape() {
   const [lastPrompt, setLastPrompt] = useState<{
     n: number;
     seed: number;
+    from: [number, number];
     text: string;
   } | null>(null);
   const [autoPlay, setAutoPlay] = useState(false);
@@ -72,6 +78,8 @@ export default function BlockEscape() {
     state,
     safeOnly,
     visits: new Map([[stateKey(level.start), 1]]),
+    /** Player positions so far, current last; the latest few go into the prompt. */
+    path: [level.start.player] as Vec[],
     steps: 0,
   });
   live.current.level = level;
@@ -92,6 +100,7 @@ export default function BlockEscape() {
       level: lvl,
       state: lvl.start,
       visits: new Map([[stateKey(lvl.start), 1]]),
+      path: [lvl.start.player],
       steps: 0,
     };
   }, []);
@@ -99,55 +108,60 @@ export default function BlockEscape() {
   const newLevel = (d = difficulty) => reset(generateLevel(d, randomSeed()));
 
   /**
-   * Candidate moves for the model: legal, optionally not a dead end, and leading to the least-visited positions
-   * (new ones first). That rules out walking in circles while leaving the choice of direction to the model.
+   * The model always sees every legal move. Guards then mark moves to skip: optionally dead ends, and moves back to
+   * positions visited more often than the alternatives (stops walking in circles). The model's highest-probability
+   * move that isn't ruled out is played.
    */
-  const candidates = (lvl: Level, s: State): Move[] => {
-    let moves = legalMoves(lvl, s);
+  const ruleOut = (lvl: Level, moves: Move[]): boolean[] => {
+    let ok = moves.map(() => true);
     if (live.current.safeOnly) {
-      const safe = moves.filter((m) => solve(lvl, m.next, true, 20_000) != null);
-      if (safe.length) moves = safe;
+      const safe = moves.map((m) => solve(lvl, m.next, true, 20_000) != null);
+      if (safe.some(Boolean)) ok = safe;
     }
     const count = (m: Move) => live.current.visits.get(stateKey(m.next)) ?? 0;
-    const least = Math.min(...moves.map(count));
-    return moves.filter((m) => count(m) === least);
+    const least = Math.min(...moves.filter((_, i) => ok[i]).map(count));
+    return moves.map((m, i) => !ok[i] || count(m) !== least);
   };
 
   /** Ask the model for one move and apply it. Returns false when the game ended. */
   const step = async (id: number): Promise<boolean> => {
     const { level: lvl, state: s } = live.current;
-    const moves = candidates(lvl, s);
+    const moves = legalMoves(lvl, s);
     if (!moves.length) {
       setPhase('stuck');
       setMessage('No legal moves left.');
       return false;
     }
+    const ruledOut = ruleOut(lvl, moves);
     let pick = 0;
     let probs = [1];
     let latencyMs = 0;
-    const input = movePrompt(lvl, s, moves);
+    const input = movePrompt(lvl, s, moves, live.current.path);
     if (moves.length > 1) {
       const res = await engine.decide(input);
       if (id !== runId.current) return false;
       probs = res.probs;
       latencyMs = res.latencyMs;
-      pick = probs.indexOf(Math.max(...probs));
+      pick = probs.reduce((best, p, i) => (!ruledOut[i] && (best < 0 || p > probs[best]) ? i : best), -1);
     }
     const move = moves[pick];
     const next = move.next;
     live.current.state = next;
+    live.current.path.push(next.player);
     live.current.visits.set(stateKey(next), (live.current.visits.get(stateKey(next)) ?? 0) + 1);
     live.current.steps += 1;
     setState(next);
     if (move.push) setPushes((p) => p + 1);
     const prompt = moves.length > 1 ? formatPrompt(input.context, input.choices, input.question) : null;
-    if (prompt) setLastPrompt({ n: live.current.steps, seed: lvl.seed, text: prompt });
+    if (prompt) setLastPrompt({ n: live.current.steps, seed: lvl.seed, from: s.player, text: prompt });
     setTurns((t) => [
       {
         n: live.current.steps,
+        from: s.player,
         options: input.choices,
         probs,
         pick,
+        ruledOut,
         forced: moves.length === 1,
         latencyMs,
         prompt,
@@ -349,103 +363,111 @@ export default function BlockEscape() {
             <label className="toggle">
               <input type="checkbox" checked={safeOnly} onChange={(e) => setSafeOnly(e.target.checked)} />
               <span className="switch" />
-              Hide moves that make the level unsolvable
+              Skip moves that make the level unsolvable
             </label>
           </div>
         </section>
 
-        <section className="pg-result">
-          {phase === 'loading' ? (
-            <LoadingState progress={progress} />
-          ) : latest || lastPrompt ? (
-            <>
-              <div className="row-between result-head">
-                <div className="eyebrow">{latest ? `Move ${latest.n}` : 'New level'}</div>
-                <div className="game-move-meta">
-                  <span className="faint small mono">
-                    {!latest ? '' : latest.forced ? 'only one option' : `${Math.round(latest.latencyMs)} ms`}
-                  </span>
-                  <button className="btn btn-ghost sm" onClick={() => setShowPrompt((v) => !v)} aria-expanded={showPrompt}>
-                    {showPrompt ? 'Hide prompt' : 'View prompt'}
-                  </button>
-                </div>
-              </div>
-              {showPrompt && (
-                <div className="game-prompt">
-                  <div className="row-between game-prompt-head">
-                    <span className="faint small">
-                      {lastPrompt
-                        ? `Sent to the model for move ${lastPrompt.n} · level #${lastPrompt.seed}`
-                        : 'No prompt sent yet'}
+        <section className="pg-result game-result">
+          <div className="game-result-inner">
+            {phase === 'loading' ? (
+              <LoadingState progress={progress} />
+            ) : latest || lastPrompt ? (
+              <>
+                <div className="row-between result-head">
+                  <div className="eyebrow">{latest ? `Move ${latest.n} · options from (${latest.from.join(', ')})` : 'New level'}</div>
+                  <div className="game-move-meta">
+                    <span className="faint small mono">
+                      {!latest ? '' : latest.forced ? 'only one option' : `${Math.round(latest.latencyMs)} ms`}
                     </span>
-                    <button
-                      className="btn btn-ghost sm"
-                      disabled={!lastPrompt}
-                      onClick={() => {
-                        navigator.clipboard.writeText(lastPrompt?.text ?? '');
-                        setCopied(true);
-                        setTimeout(() => setCopied(false), 1500);
-                      }}
-                    >
-                      {copied ? 'Copied' : 'Copy'}
+                    <button className="btn btn-ghost sm" onClick={() => setShowPrompt((v) => !v)} aria-expanded={showPrompt}>
+                      {showPrompt ? 'Hide prompt' : 'View prompt'}
                     </button>
                   </div>
-                  <pre className="code">
-                    <code>{lastPrompt?.text ?? ''}</code>
-                  </pre>
                 </div>
-              )}
-              {latest && (
-                <>
-                  <div className="dist">
-                    {latest.options.map((o, i) => (
-                      <div
-                        className={`dist-row ${i === latest.pick ? 'top' : ''}`}
-                        key={`${latest.n}-${o}`}
-                        style={{ animationDelay: `${i * 30}ms` }}
-                      >
-                        <div className="dist-label">
-                          <span className="dist-name">{o}</span>
-                          <span className="mono">{(latest.probs[i] * 100).toFixed(1)}%</span>
-                        </div>
-                        <div className="track">
-                          <div
-                            className="fill"
-                            style={{
-                              ['--w' as string]: `${Math.max(latest.probs[i] * 100, 0.8)}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="eyebrow game-log-head">Moves</div>
-                  <ol className="game-log">
-                    {turns.map((t) => (
-                      <li key={t.n}>
-                        <span className="mono faint">{String(t.n).padStart(2, '0')}</span>
-                        <span className="game-log-move">
-                          {ARROWS[dirOf(t)]} {t.options[t.pick]}
+                <div className="game-result-body">
+                  {showPrompt && (
+                    <div className="game-prompt">
+                      <div className="row-between game-prompt-head">
+                        <span className="faint small">
+                          {lastPrompt
+                            ? `Sent for move ${lastPrompt.n}, player at (${lastPrompt.from.join(', ')}) · level #${lastPrompt.seed}`
+                            : 'No prompt sent yet'}
                         </span>
-                        <span className="mono faint">{t.forced ? 'forced' : `${(t.probs[t.pick] * 100).toFixed(0)}%`}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </>
-              )}
-            </>
-          ) : (
-            <div className="empty">
-              <h3>Can the model escape?</h3>
-              <p className="muted small">
-                Each turn the board is sent to the model as a JSON state with the legal moves as options. It returns a probability
-                per move and the top one is played. Push the yellow blocks out of the way to reach the green exit.
-              </p>
-              <p className="faint small">
-                Only moves to the least-visited positions are offered, so the model can't walk in circles.
-              </p>
-            </div>
-          )}
+                        <button
+                          className="btn btn-ghost sm"
+                          disabled={!lastPrompt}
+                          onClick={() => {
+                            navigator.clipboard.writeText(lastPrompt?.text ?? '');
+                            setCopied(true);
+                            setTimeout(() => setCopied(false), 1500);
+                          }}
+                        >
+                          {copied ? 'Copied' : 'Copy'}
+                        </button>
+                      </div>
+                      <pre className="code">
+                        <code>{lastPrompt?.text ?? ''}</code>
+                      </pre>
+                    </div>
+                  )}
+                  {latest && (
+                    <>
+                      <div className="dist">
+                        {latest.options.map((o, i) => (
+                          <div
+                            className={`dist-row ${i === latest.pick ? 'top' : ''} ${latest.ruledOut[i] ? 'ruled-out' : ''}`}
+                            key={`${latest.n}-${o}`}
+                            style={{ animationDelay: `${i * 30}ms` }}
+                          >
+                            <div className="dist-label">
+                              <span className="dist-name">
+                                {o}
+                                {latest.ruledOut[i] && <span className="faint small"> · skipped by guard</span>}
+                              </span>
+                              <span className="mono">{(latest.probs[i] * 100).toFixed(1)}%</span>
+                            </div>
+                            <div className="track">
+                              <div
+                                className="fill"
+                                style={{
+                                  ['--w' as string]: `${Math.max(latest.probs[i] * 100, 0.8)}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="eyebrow game-log-head">Moves</div>
+                      <ol className="game-log">
+                        {turns.map((t) => (
+                          <li key={t.n}>
+                            <span className="mono faint">{String(t.n).padStart(2, '0')}</span>
+                            <span className="game-log-move">
+                              {ARROWS[dirOf(t)]} {t.options[t.pick]}
+                            </span>
+                            <span className="mono faint">{t.forced ? 'forced' : `${(t.probs[t.pick] * 100).toFixed(0)}%`}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="empty">
+                <h3>Can the model escape?</h3>
+                <p className="muted small">
+                  Each turn the board is sent to the model as a JSON state with every legal move as an option. It returns a
+                  probability per move and the top one is played. Push the yellow blocks out of the way to reach the green exit.
+                </p>
+                <p className="faint small">
+                  Guards skip moves that revisit a position more than the alternatives (and, optionally, dead ends); the model's
+                  best remaining move is played instead.
+                </p>
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>
@@ -473,7 +495,7 @@ function Board({ level, state, lastDir, won }: { level: Level; state: State; las
       const cls = at(level.walls, x, y) ? 'wall' : at(state.blocks, x, y) ? 'block' : isExit ? 'exit' : '';
       cells.push(
         <div key={`${x},${y}`} className={`cell ${cls}`}>
-          {isExit && !isPlayer && <span className="exit-mark">EXIT</span>}
+          {isExit && !isPlayer && !at(state.blocks, x, y) && <span className="exit-mark">EXIT</span>}
           {isPlayer && <span className={`player ${won ? 'won' : ''}`}>{lastDir && !won ? ARROWS[lastDir] : ''}</span>}
         </div>,
       );
