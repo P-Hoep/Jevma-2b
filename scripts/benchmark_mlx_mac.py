@@ -112,19 +112,20 @@ def dir_size_gb(path: Path) -> float:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / (1024**3)
 
 
-def benchmark_model(model_ref: str, verbose: bool = False) -> dict:
-    # Enforce Apple Silicon Metal GPU (unified RAM), never CPU fallback
-    mx.set_default_device(mx.gpu)
+def benchmark_model(model_ref: str, device: str = "gpu", verbose: bool = False) -> dict:
+    target_dev = mx.gpu if device == "gpu" else mx.cpu
+    mx.set_default_device(target_dev)
     dev = mx.default_device()
-    if dev != mx.gpu:
-        raise RuntimeError(f"Expected Apple Silicon Metal GPU, got {dev}")
+    if dev != target_dev:
+        raise RuntimeError(f"Expected MLX device {target_dev}, got {dev}")
 
-    mx.reset_peak_memory()
+    if device == "gpu":
+        mx.reset_peak_memory()
     t_load = time.perf_counter()
     model = JevmmaMLX.from_pretrained(model_ref)
     load_s = time.perf_counter() - t_load
 
-    # Warmup pass (compiles Metal shaders + ensures weights are resident in unified GPU memory)
+    # Warmup pass
     _ = model.decide(context=TEST_SUITE[0]["context"], choices=TEST_SUITE[0]["choices"])
     mx.synchronize()
 
@@ -151,20 +152,22 @@ def benchmark_model(model_ref: str, verbose: bool = False) -> dict:
     mx.synchronize()
     p_heads = cal_res["raw_probabilities"][0]
 
-    peak_gb = mx.get_peak_memory() / (1024**3)
-    active_gb = mx.get_active_memory() / (1024**3)
+    peak_gb = (mx.get_peak_memory() / (1024**3)) if device == "gpu" else 0.0
+    active_gb = (mx.get_active_memory() / (1024**3)) if device == "gpu" else 0.0
     local_path = Path(model_ref)
     disk_gb = dir_size_gb(local_path) if local_path.is_dir() else 0.0
 
     if verbose:
-        print(f"\n--- {Path(model_ref).name} (device={dev}, load={load_s:.2f}s, active={active_gb:.2f} GB, peak={peak_gb:.2f} GB) ---")
+        mem_str = f"active={active_gb:.2f} GB, peak={peak_gb:.2f} GB" if device == "gpu" else "CPU RAM"
+        print(f"\n--- {Path(model_ref).name} (device={dev}, load={load_s:.2f}s, {mem_str}) ---")
         for line in details:
             print(line)
         print(f"  [CAL ] 50/50 Coin Flip          | P(Heads)={p_heads*100:.1f}% / P(Tails)={(1-p_heads)*100:.1f}%")
 
     del model
     gc.collect()
-    mx.clear_cache()
+    if device == "gpu":
+        mx.clear_cache()
 
     return {
         "name": Path(model_ref).name,
@@ -190,15 +193,19 @@ def main() -> None:
         default=None,
         help="Local MLX model folders or HF repo IDs. Default: auto-discover artifacts/jevma-4-E2B-it-L25-MLX-*",
     )
+    parser.add_argument("--device", choices=["gpu", "cpu"], default="gpu", help="Run on Apple Silicon Metal GPU or CPU-only")
     parser.add_argument("--quiet", action="store_true", help="Only print final comparison table")
     args = parser.parse_args()
 
-    print(f"MLX version: {mx.__version__} | Default device: {mx.default_device()} | Metal available: {mx.metal.is_available()}")
-    if not mx.metal.is_available():
-        raise RuntimeError("Metal GPU is NOT available — refusing to run on CPU.")
-    if hasattr(mx.metal, "device_info"):
-        info = mx.metal.device_info()
-        print(f"Apple Silicon GPU: {info.get('device_name', 'Unknown')} | Max recommended working set: {info.get('max_recommended_working_set_size', 0) / (1024**3):.1f} GB")
+    target_dev = mx.gpu if args.device == "gpu" else mx.cpu
+    mx.set_default_device(target_dev)
+    print(f"MLX version: {mx.__version__} | Active device: {mx.default_device()} | Metal available: {mx.metal.is_available()}")
+    if args.device == "gpu":
+        if not mx.metal.is_available():
+            raise RuntimeError("Metal GPU is NOT available — pass --device cpu to run on CPU.")
+        if hasattr(mx.metal, "device_info"):
+            info = mx.metal.device_info()
+            print(f"Apple Silicon GPU: {info.get('device_name', 'Unknown')} | Max recommended working set: {info.get('max_recommended_working_set_size', 0) / (1024**3):.1f} GB")
 
     if args.models:
         targets = args.models
@@ -211,17 +218,19 @@ def main() -> None:
             raise SystemExit("No local MLX models found under artifacts/. Pass --models <path_or_hf_repo>.")
         targets = [str(p) for p in found]
 
-    rows = [benchmark_model(t, verbose=not args.quiet) for t in targets]
+    rows = [benchmark_model(t, device=args.device, verbose=not args.quiet) for t in targets]
 
+    mem_col = "GPU Peak" if args.device == "gpu" else "Device  "
     print("\n" + "=" * 112)
     print(
-        f"{'Variant':<34} | {'Disk GB':>7} | {'GPU Peak':>8} | {'Acc':>7} | {'Coin P(H)':>9} | {'Mean ms':>8} | {'p50 ms':>7} | {'p95 ms':>7}"
+        f"{'Variant':<34} | {'Disk GB':>7} | {mem_col:>8} | {'Acc':>7} | {'Coin P(H)':>9} | {'Mean ms':>8} | {'p50 ms':>7} | {'p95 ms':>7}"
     )
     print("-" * 112)
     for r in rows:
         disk_str = f"{r['disk_gb']:.2f}" if r["disk_gb"] > 0 else "HF"
+        mem_val = f"{r['peak_gb']:>6.2f}GB" if args.device == "gpu" else f"{'CPU':>8}"
         print(
-            f"{r['name']:<34} | {disk_str:>7} | {r['peak_gb']:>6.2f}GB | {r['correct']}/{r['total']:<5} | {r['p_heads']*100:>8.1f}% | {r['mean_ms']:>8.1f} | {r['p50_ms']:>7.1f} | {r['p95_ms']:>7.1f}"
+            f"{r['name']:<34} | {disk_str:>7} | {mem_val:>8} | {r['correct']}/{r['total']:<5} | {r['p_heads']*100:>8.1f}% | {r['mean_ms']:>8.1f} | {r['p50_ms']:>7.1f} | {r['p95_ms']:>7.1f}"
         )
     print("=" * 112)
 
