@@ -140,11 +140,9 @@ const session = await ort.InferenceSession.create(
 - **`serve.py` & `handler.py`** — FastAPI server (PyTorch / MLX / ONNX) and Hugging Face Inference Endpoints handler
 - **`hf_bundle/`** — Standalone `jevmma.py` (PyTorch) and `jevmma_mlx.py` (Apple Silicon) SDKs bundled into HF repos
 - **`web/`** — React + Vite + `onnxruntime-web` WebGPU interactive playground (Cloudflare Pages & HF Static Space)
-- **`notebooks/`** — End-to-end training & export notebooks:
+- **`notebooks/`** — Flagship reproducible notebooks (older Colab runs summarized in [`docs/TRAINING_LOG.md`](docs/TRAINING_LOG.md)):
   - [`Train_Jevma_L25_5090_VastAI_Local.ipynb`](notebooks/Train_Jevma_L25_5090_VastAI_Local.ipynb) — Full-corpus `L25` training on Vast.ai RTX 5090 ($3.16)
   - [`export_l25_webgpu_q4_fp32act_colab.ipynb`](notebooks/export_l25_webgpu_q4_fp32act_colab.ipynb) — Fixed `float32`-activation WebGPU 4-bit ONNX exporter
-  - [`compare_l25_onnx_jevbench_colab.ipynb`](notebooks/compare_l25_onnx_jevbench_colab.ipynb) — Head-to-head ONNX JevBench comparison
-  - [`train_colab.ipynb`](notebooks/train_colab.ipynb) & [`train_early_exit_colab.ipynb`](notebooks/train_early_exit_colab.ipynb) — Original L35 & L25 Colab pipelines
 - **`scripts/`** — Training, pruning, MLX export (`publish_l25_mlx_mac.sh`), ONNX export (`export_onnx_browser.py`), benchmarking (`benchmark_mlx_jevbench_mac.py`), HF card sync (`sync_all_hf_readmes.py`), and HF Space deploy (`deploy_hf_space.py`)
 - **`docs/` & [`PLAN.md`](PLAN.md)** — Architecture notes, model cards, quantization roadmap, and full project tracking log
 

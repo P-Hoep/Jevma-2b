@@ -1,6 +1,0 @@
-https://gemma.ai/tuning/#whats-next
-
-https://huggingface.co/AnkitNayak-dev/QJev-1.5B
-
-https://github.com/AnkitNayak-dev/QJev-1.5B
-

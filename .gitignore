@@ -11,6 +11,8 @@ runs/
 wandb/
 *.log
 .DS_Store
+.playwright-mcp/
+.wrangler/
 
 # jevbench: keep summary/report/manifest files, ignore all per-task answers at any depth
 reports/jevbench/**/raw/
