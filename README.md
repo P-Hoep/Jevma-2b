@@ -3,9 +3,23 @@
 A lightweight, single-pass calibrated **Jev (System 1) probabilistic decision model** built by modifying [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) with a 2-layer `float32` MLP `DecisionHead` and dynamic logit masking (2–10 choices).
 
 - **Base Model:** `google/gemma-4-E2B-it` (Apache 2.0, `text_config.hidden_size = 1536`, 35 layers)
-- **Target Hugging Face Repo:** [`p-hoep/jevma-4-E2B-it`](https://huggingface.co/p-hoep/jevma-4-E2B-it)
+- **Flagship Full-Corpus Fast Model (25L):** [`p-hoep/jevma-4-E2B-it-L25`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25) (`bf16`, **`18.1 ms`** on RTX 5090) & [`p-hoep/jevma-4-E2B-it-L25-MLX-4bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-MLX-4bit) (**`1.76 GB`** on Apple Silicon)
+- **35-Layer Model:** [`p-hoep/jevma-4-E2B-it`](https://huggingface.co/p-hoep/jevma-4-E2B-it)
 - **Training Corpus:** [`SargeDev/jev-distill-corpus-v3`](https://huggingface.co/datasets/SargeDev/jev-distill-corpus-v3)
 - **Benchmark Harness:** [`fstandhartinger/jevbench`](https://github.com/fstandhartinger/jevbench)
+
+---
+
+## Official JevBench Highlights
+
+| Model / Hardware | Disk GB | `easy` Acc | `easy` ECE | `original` Acc | `original` ECE | `original` Paraphrase | `hard` Acc | `hard` Brier | `original` p50 ms |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **[`jevma-4-E2B-it-L25`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25) (25L, `bf16`, RTX 5090)** | 6.19 | **100.00%** | **0.0221** | 80.56% | **0.0428** | — | **44.14%** | — | **18.1 ms** |
+| **[`jevma-4-E2B-it-L25-MLX-4bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-MLX-4bit) (Apple M2)** | **1.76** | **100.00%** | 0.0423 | 80.56% | 0.0723 | **88.9%** | **44.14%** | **0.6905** | 301.7 ms |
+| [`jevma-4-E2B-it-L25-MLX-6bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-MLX-6bit) (Apple M2) | 2.53 | **100.00%** | **0.0220** | 80.56% | 0.0596 | 83.3% | 41.44% | 0.7670 | 320.5 ms |
+| [`jevma-4-E2B-it-L25-MLX-8bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-MLX-8bit) (Apple M2) | 3.30 | **100.00%** | 0.0224 | 80.56% | **0.0444** | 83.3% | 41.44% | 0.7861 | 453.1 ms |
+| [`jevma-4-E2B-it-L25-MLX-3bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-MLX-3bit) (Apple M2) | 1.38 | 97.92% | 0.1598 | 72.22% | 0.1888 | 77.8% | 36.04% | 0.6868 | 284.5 ms |
+| [`jevma-4-E2B-it`](https://huggingface.co/p-hoep/jevma-4-E2B-it) (35L, `bf16`, Colab L4) | 8.65 | **100.00%** | 0.1285 | **81.94%** | 0.0988 | 77.8% | 41.44% | 0.7299 | 73.0 ms |
 
 ---
 
