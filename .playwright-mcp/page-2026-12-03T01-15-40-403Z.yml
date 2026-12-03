@@ -1,0 +1,612 @@
+- generic [ref=f9e2]:
+  - banner [ref=f9e3]:
+    - generic [ref=f9e4]:
+      - link "Jevma" [ref=f9e5] [cursor=pointer]:
+        - /url: "#top"
+      - navigation [ref=f9e8]:
+        - link "Demo" [ref=f9e9] [cursor=pointer]:
+          - /url: "#demo"
+        - link "Benchmarks" [ref=f9e10] [cursor=pointer]:
+          - /url: "#benchmarks"
+        - link "Models" [ref=f9e11] [cursor=pointer]:
+          - /url: "#models"
+        - link "Architecture" [ref=f9e12] [cursor=pointer]:
+          - /url: "#architecture"
+      - generic [ref=f9e13]:
+        - link "GitHub" [ref=f9e14] [cursor=pointer]:
+          - /url: https://github.com/P-Hoep/Jevmma-2b
+        - link "Hugging Face" [ref=f9e17] [cursor=pointer]:
+          - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-L25
+  - main [ref=f9e18]:
+    - generic [ref=f9e19]:
+      - generic [ref=f9e20]:
+        - generic [ref=f9e21]:
+          - link "Open weights · Apache 2.0 · Built on Gemma 4 E2B" [ref=f9e22] [cursor=pointer]:
+            - /url: https://huggingface.co/google/gemma-4-E2B-it
+          - heading "Calibrated decisions in a single forward pass." [level=1] [ref=f9e24]
+          - paragraph [ref=f9e25]: Jevma turns Google's Gemma 4 E2B into a System-1 decision model. Give it a context and 2–10 options; get back a calibrated probability for each, in one pass, with 100% valid output.
+          - generic [ref=f9e26]:
+            - link "Try the live demo" [ref=f9e27] [cursor=pointer]:
+              - /url: "#demo"
+              - text: Try the live demo
+              - generic [aria-hidden] [ref=f9e28]: →
+            - link "View on Hugging Face" [ref=f9e29] [cursor=pointer]:
+              - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-L25
+        - generic "Example model output" [ref=f9e30]:
+          - generic [ref=f9e31]:
+            - generic [ref=f9e32]: jevma-4-E2B-it-L25
+            - generic [ref=f9e33]: WebGPU
+          - paragraph [ref=f9e35]: Production database primary replica CPU reached 100% and connection pool is exhausted.
+          - generic [ref=f9e36]:
+            - generic [ref=f9e38]:
+              - generic [ref=f9e39]: Trigger immediate automated failover to standby replica
+              - generic [ref=f9e40]: 37.5%
+            - generic [ref=f9e43]:
+              - generic [ref=f9e44]: Restart the primary database daemon immediately
+              - generic [ref=f9e45]: 22.9%
+            - generic [ref=f9e48]:
+              - generic [ref=f9e49]: Double connection pool limits without scaling compute
+              - generic [ref=f9e50]: 23.7%
+            - generic [ref=f9e53]:
+              - generic [ref=f9e54]: Silence alerts and monitor for next 15 minutes
+              - generic [ref=f9e55]: 15.9%
+          - generic [ref=f9e57]: Actual output of the 4-bit browser build · 1 forward pass · 4 options
+      - generic [ref=f9e59]:
+        - generic [ref=f9e60]:
+          - generic [ref=f9e61]: 13.6×
+          - generic [ref=f9e62]: faster p95 tail latency than autoregressive Gemma 4 E2B
+        - generic [ref=f9e63]:
+          - generic [ref=f9e64]: 11.7×
+          - generic [ref=f9e65]: higher top-1 accuracy than the base model (70% vs 6%)
+        - generic [ref=f9e66]:
+          - generic [ref=f9e67]: 100%
+          - generic [ref=f9e68]: strict schema validity across all 231 JevBench tasks
+        - generic [ref=f9e69]:
+          - generic [ref=f9e70]: 52 ms
+          - generic [ref=f9e71]: p50 decision latency for the L25 variant on an NVIDIA L4
+    - generic [ref=f9e73]:
+      - generic [ref=f9e74]:
+        - generic [ref=f9e75]:
+          - generic [ref=f9e76]: Live demo
+          - heading "Runs entirely in your browser" [level=2] [ref=f9e77]
+        - paragraph [ref=f9e78]:
+          - text: "The L25 variant, exported to 4-bit ONNX (1.86 GB), executes on your GPU via WebGPU. No server, no API key: nothing leaves your machine. Weights stream from"
+          - link "Hugging Face" [ref=f9e79] [cursor=pointer]:
+            - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-L25/tree/main/onnx
+          - text: and are cached after the first load.
+      - generic [ref=f9e80]:
+        - generic [ref=f9e81]:
+          - generic [ref=f9e82]:
+            - generic [ref=f9e83]: p-hoep/jevma-4-E2B-it-L25
+            - generic [ref=f9e84]: ONNX Q4 · 1.86 GB
+          - generic [ref=f9e85]:
+            - generic [ref=f9e86]: WebGPU available
+            - button "Model source settings" [ref=f9e88] [cursor=pointer]
+        - generic [ref=f9e92]:
+          - complementary [ref=f9e93]:
+            - generic [ref=f9e94]: Scenarios
+            - tablist "Filter scenarios" [ref=f9e95]:
+              - tab "All" [selected] [ref=f9e96] [cursor=pointer]
+              - tab "Choice" [ref=f9e97] [cursor=pointer]
+              - tab "Noul" [ref=f9e98] [cursor=pointer]
+              - tab "Score" [ref=f9e99] [cursor=pointer]
+            - navigation [ref=f9e100]:
+              - button "Incident OpsChoice DB primary saturated" [ref=f9e101] [cursor=pointer]:
+                - generic [ref=f9e102]: Incident OpsChoice
+                - generic [ref=f9e103]: DB primary saturated
+              - button "Incident Ops (short)Choice DB primary saturated" [ref=f9e104] [cursor=pointer]:
+                - generic [ref=f9e105]: Incident Ops (short)Choice
+                - generic [ref=f9e106]: DB primary saturated
+              - button "Support RoutingChoice Duplicate charge" [ref=f9e107] [cursor=pointer]:
+                - generic [ref=f9e108]: Support RoutingChoice
+                - generic [ref=f9e109]: Duplicate charge
+              - button "Agent Tool CallChoice Pick the right tool" [ref=f9e110] [cursor=pointer]:
+                - generic [ref=f9e111]: Agent Tool CallChoice
+                - generic [ref=f9e112]: Pick the right tool
+              - button "Security TriageChoice Root IAM login at 3am" [ref=f9e113] [cursor=pointer]:
+                - generic [ref=f9e114]: Security TriageChoice
+                - generic [ref=f9e115]: Root IAM login at 3am
+              - button "Code Review GateChoice SQL injection in PR" [ref=f9e116] [cursor=pointer]:
+                - generic [ref=f9e117]: Code Review GateChoice
+                - generic [ref=f9e118]: SQL injection in PR
+              - button "Access RequestChoice Admin access, no approval" [ref=f9e119] [cursor=pointer]:
+                - generic [ref=f9e120]: Access RequestChoice
+                - generic [ref=f9e121]: Admin access, no approval
+              - button "Experiment DesignChoice Tiny control arm" [ref=f9e122] [cursor=pointer]:
+                - generic [ref=f9e123]: Experiment DesignChoice
+                - generic [ref=f9e124]: Tiny control arm
+              - button "Safety TriageChoice Chest pain call" [ref=f9e125] [cursor=pointer]:
+                - generic [ref=f9e126]: Safety TriageChoice
+                - generic [ref=f9e127]: Chest pain call
+              - button "Topic ClassifierChoice 10-way headline" [ref=f9e128] [cursor=pointer]:
+                - generic [ref=f9e129]: Topic ClassifierChoice
+                - generic [ref=f9e130]: 10-way headline
+              - button "Snake AgentChoice Structured JSON state" [ref=f9e131] [cursor=pointer]:
+                - generic [ref=f9e132]: Snake AgentChoice
+                - generic [ref=f9e133]: Structured JSON state
+              - 'button "Refund Policy: DenyNoul No receipt" [ref=f9e134] [cursor=pointer]':
+                - generic [ref=f9e135]: "Refund Policy: DenyNoul"
+                - generic [ref=f9e136]: No receipt
+              - 'button "Refund Policy: ApproveNoul Both conditions met" [ref=f9e137] [cursor=pointer]':
+                - generic [ref=f9e138]: "Refund Policy: ApproveNoul"
+                - generic [ref=f9e139]: Both conditions met
+              - button "Safety RiskNoul Is someone at risk?" [ref=f9e140] [cursor=pointer]:
+                - generic [ref=f9e141]: Safety RiskNoul
+                - generic [ref=f9e142]: Is someone at risk?
+              - button "Phishing DetectorNoul Suspicious email" [ref=f9e143] [cursor=pointer]:
+                - generic [ref=f9e144]: Phishing DetectorNoul
+                - generic [ref=f9e145]: Suspicious email
+              - button "Safe to Merge?Noul SQL injection in PR" [ref=f9e146] [cursor=pointer]:
+                - generic [ref=f9e147]: Safe to Merge?Noul
+                - generic [ref=f9e148]: SQL injection in PR
+              - button "Hypothesis CheckNoul Unfalsifiable claim" [ref=f9e149] [cursor=pointer]:
+                - generic [ref=f9e150]: Hypothesis CheckNoul
+                - generic [ref=f9e151]: Unfalsifiable claim
+              - button "RAG RelevanceNoul Relevant passage" [ref=f9e152] [cursor=pointer]:
+                - generic [ref=f9e153]: RAG RelevanceNoul
+                - generic [ref=f9e154]: Relevant passage
+              - 'button "RAG Relevance: Off-topicNoul Irrelevant passage" [ref=f9e155] [cursor=pointer]':
+                - generic [ref=f9e156]: "RAG Relevance: Off-topicNoul"
+                - generic [ref=f9e157]: Irrelevant passage
+              - button "Collision CheckNoul Snake hits the wall?" [ref=f9e158] [cursor=pointer]:
+                - generic [ref=f9e159]: Collision CheckNoul
+                - generic [ref=f9e160]: Snake hits the wall?
+              - button "Coin FlipNoul Calibration check" [ref=f9e161] [cursor=pointer]:
+                - generic [ref=f9e162]: Coin FlipNoul
+                - generic [ref=f9e163]: Calibration check
+              - button "Outage SeverityScore Checkout down for all EU" [ref=f9e164] [cursor=pointer]:
+                - generic [ref=f9e165]: Outage SeverityScore
+                - generic [ref=f9e166]: Checkout down for all EU
+              - button "Minor Ticket SeverityScore Avatar colour question" [ref=f9e167] [cursor=pointer]:
+                - generic [ref=f9e168]: Minor Ticket SeverityScore
+                - generic [ref=f9e169]: Avatar colour question
+              - button "Stockout RiskScore Blocked inbound shipment" [ref=f9e170] [cursor=pointer]:
+                - generic [ref=f9e171]: Stockout RiskScore
+                - generic [ref=f9e172]: Blocked inbound shipment
+              - button "Process HazardScore Runaway exotherm" [ref=f9e173] [cursor=pointer]:
+                - generic [ref=f9e174]: Process HazardScore
+                - generic [ref=f9e175]: Runaway exotherm
+              - button "Claim ReliabilityScore Retracted source" [ref=f9e176] [cursor=pointer]:
+                - generic [ref=f9e177]: Claim ReliabilityScore
+                - generic [ref=f9e178]: Retracted source
+            - generic [ref=f9e179] [cursor=pointer]:
+              - checkbox "Auto-run on select" [checked]
+              - text: Auto-run on select
+            - button "+ Blank scenario Write your own" [ref=f9e181] [cursor=pointer]:
+              - generic [ref=f9e182]: + Blank scenario
+              - generic [ref=f9e183]: Write your own
+          - generic [ref=f9e184]:
+            - tablist "Task type" [ref=f9e185]:
+              - tab "Choice" [selected] [ref=f9e186] [cursor=pointer]
+              - tab "Noul" [ref=f9e187] [cursor=pointer]
+              - tab "Score" [ref=f9e188] [cursor=pointer]
+            - paragraph [ref=f9e189]: Pick one of 2–10 options
+            - generic [ref=f9e190]: Context · state
+            - textbox "Context · state" [ref=f9e191]:
+              - /placeholder: Describe the situation. Plain text or a JSON state both work.
+              - text: Production database primary replica CPU reached 100% and connection pool is exhausted.
+            - generic [ref=f9e192]:
+              - text: Question
+              - generic [ref=f9e193]: · optional
+            - textbox "Question · optional" [ref=f9e194]:
+              - /placeholder: Best next action for this scenario.
+              - text: Best next action for this scenario.
+            - generic [ref=f9e195]:
+              - generic [ref=f9e196]: Options
+              - generic [ref=f9e197]:
+                - combobox "Option labels" [ref=f9e198]:
+                  - option "A, B, C" [selected]
+                  - option "1, 2, 3"
+                  - option "0, 1, 2"
+                - generic [ref=f9e199]: 4 / 10
+            - generic [ref=f9e200]:
+              - generic [ref=f9e201]:
+                - generic [ref=f9e202]: A
+                - textbox "Option A" [ref=f9e203]: Trigger immediate automated failover to standby replica
+                - button "Remove option A" [ref=f9e204] [cursor=pointer]: ×
+              - generic [ref=f9e205]:
+                - generic [ref=f9e206]: B
+                - textbox "Option B" [ref=f9e207]: Restart the primary database daemon immediately
+                - button "Remove option B" [ref=f9e208] [cursor=pointer]: ×
+              - generic [ref=f9e209]:
+                - generic [ref=f9e210]: C
+                - textbox "Option C" [ref=f9e211]: Double connection pool limits without scaling compute
+                - button "Remove option C" [ref=f9e212] [cursor=pointer]: ×
+              - generic [ref=f9e213]:
+                - generic [ref=f9e214]: D
+                - textbox "Option D" [ref=f9e215]: Silence alerts and monitor for next 15 minutes
+                - button "Remove option D" [ref=f9e216] [cursor=pointer]: ×
+              - button "+ Add option" [ref=f9e217] [cursor=pointer]
+            - button "Load model & run ⌘↵" [ref=f9e219] [cursor=pointer]:
+              - text: Load model & run
+              - generic [ref=f9e220]: ⌘↵
+          - generic [ref=f9e222]:
+            - heading "Run a decision on your GPU" [level=3] [ref=f9e228]
+            - paragraph [ref=f9e229]: Choose a scenario, or pick a task type and write your own. The 1.86 GB model downloads once from Hugging Face, is cached in your browser, and executes locally via WebGPU.
+      - paragraph [ref=f9e230]: Needs a WebGPU browser (Chrome, Edge, Safari 26+) and ~2 GB free memory; falls back to CPU (WASM) without it. The browser build is 4-bit quantized and gives noticeably flatter distributions than the full-precision models benchmarked below; its latency depends on your GPU and is not comparable to the L4 numbers.
+    - generic [ref=f9e232]:
+      - generic [ref=f9e233]:
+        - generic [ref=f9e234]:
+          - generic [ref=f9e235]: Benchmarks
+          - heading "Measured on JevBench" [level=2] [ref=f9e236]
+        - paragraph [ref=f9e237]:
+          - text: Official public suite (
+          - link "fstandhartinger/jevbench" [ref=f9e238] [cursor=pointer]:
+            - /url: https://github.com/fstandhartinger/jevbench
+          - text: "): 231 tasks across easy, original and hard splits, typesafe"
+          - code [ref=f9e239]: /v1/systemone
+          - text: adapter on a Colab L4. 0 failures and 100% strict schema validity across all trials.
+      - generic [ref=f9e240]:
+        - figure "Accuracy by split Top-1, % · higher is better L35 · flagship L25 · this demo" [ref=f9e241]:
+          - generic [ref=f9e242]:
+            - generic [ref=f9e243]:
+              - generic [ref=f9e244]: Accuracy by split
+              - generic [ref=f9e245]: Top-1, % · higher is better
+            - list [ref=f9e246]:
+              - listitem [ref=f9e247]: L35 · flagship
+              - listitem [ref=f9e249]: L25 · this demo
+          - generic [ref=f9e251]:
+            - generic [aria-hidden] [ref=f9e252]:
+              - generic [ref=f9e253]: "0"
+              - generic [ref=f9e254]: "25"
+              - generic [ref=f9e255]: "50"
+              - generic [ref=f9e256]: "75"
+              - generic [ref=f9e257]: "100"
+            - generic [ref=f9e264]:
+              - 'generic "Easy: L35 100, L25 100" [ref=f9e265]':
+                - generic [ref=f9e266]:
+                  - generic [ref=f9e267]: "100"
+                  - generic [ref=f9e269]: "100"
+              - 'generic "Original: L35 81.9, L25 73.6" [ref=f9e271]':
+                - generic [ref=f9e272]:
+                  - generic [ref=f9e273]: "81.9"
+                  - generic [ref=f9e275]: "73.6"
+              - 'generic "Hard: L35 41.4, L25 36.9" [ref=f9e277]':
+                - generic [ref=f9e278]:
+                  - generic [ref=f9e279]: "41.4"
+                  - generic [ref=f9e281]: "36.9"
+          - generic [ref=f9e283]:
+            - generic [ref=f9e284]:
+              - text: Easy
+              - generic [ref=f9e285]: · 48
+            - generic [ref=f9e286]:
+              - text: Original
+              - generic [ref=f9e287]: · 72
+            - generic [ref=f9e288]:
+              - text: Hard
+              - generic [ref=f9e289]: · 111
+        - figure "Median latency by split p50, ms on NVIDIA L4 · lower is better L35 · flagship L25 · this demo" [ref=f9e290]:
+          - generic [ref=f9e291]:
+            - generic [ref=f9e292]:
+              - generic [ref=f9e293]: Median latency by split
+              - generic [ref=f9e294]: p50, ms on NVIDIA L4 · lower is better
+            - list [ref=f9e295]:
+              - listitem [ref=f9e296]: L35 · flagship
+              - listitem [ref=f9e298]: L25 · this demo
+          - generic [ref=f9e300]:
+            - generic [aria-hidden] [ref=f9e301]:
+              - generic [ref=f9e302]: "0"
+              - generic [ref=f9e303]: "25"
+              - generic [ref=f9e304]: "50"
+              - generic [ref=f9e305]: "75"
+              - generic [ref=f9e306]: "100"
+            - generic [ref=f9e313]:
+              - 'generic "Easy: L35 73.3, L25 52.2" [ref=f9e314]':
+                - generic [ref=f9e315]:
+                  - generic [ref=f9e316]: "73.3"
+                  - generic [ref=f9e318]: "52.2"
+              - 'generic "Original: L35 73.0, L25 53.1" [ref=f9e320]':
+                - generic [ref=f9e321]:
+                  - generic [ref=f9e322]: "73.0"
+                  - generic [ref=f9e324]: "53.1"
+              - 'generic "Hard: L35 88.8, L25 62.3" [ref=f9e326]':
+                - generic [ref=f9e327]:
+                  - generic [ref=f9e328]: "88.8"
+                  - generic [ref=f9e330]: "62.3"
+          - generic [ref=f9e332]:
+            - generic [ref=f9e333]:
+              - text: Easy
+              - generic [ref=f9e334]: · 48
+            - generic [ref=f9e335]:
+              - text: Original
+              - generic [ref=f9e336]: · 72
+            - generic [ref=f9e337]:
+              - text: Hard
+              - generic [ref=f9e338]: · 111
+      - table [ref=f9e340]:
+        - rowgroup [ref=f9e341]:
+          - row [ref=f9e342]:
+            - columnheader "Variant / split" [ref=f9e343]
+            - columnheader "Tasks" [ref=f9e344]
+            - columnheader "Accuracy" [ref=f9e345]
+            - columnheader "Brier ↓" [ref=f9e346]
+            - columnheader "ECE ↓" [ref=f9e347]
+            - columnheader "Paraphrase" [ref=f9e348]
+            - columnheader "p50 latency" [ref=f9e349]
+        - rowgroup [ref=f9e350]:
+          - row [ref=f9e351]:
+            - cell "L35 · Easy" [ref=f9e352]
+            - cell "48" [ref=f9e354]
+            - cell "100.00%" [ref=f9e355]
+            - cell "0.0534" [ref=f9e356]
+            - cell "0.1285" [ref=f9e357]
+            - cell "—" [ref=f9e358]
+            - cell "73.31 ms" [ref=f9e359]
+          - row [ref=f9e360]:
+            - cell "L25 · Easy" [ref=f9e361]
+            - cell "48" [ref=f9e363]
+            - cell "100.00%" [ref=f9e364]
+            - cell "0.0116" [ref=f9e365]
+            - cell "0.0421" [ref=f9e366]
+            - cell "—" [ref=f9e367]
+            - cell "52.23 ms" [ref=f9e368]
+          - row [ref=f9e369]:
+            - cell "L35 · Original" [ref=f9e370]
+            - cell "72" [ref=f9e372]
+            - cell "81.94%" [ref=f9e373]
+            - cell "0.2788" [ref=f9e374]
+            - cell "0.0988" [ref=f9e375]
+            - cell "77.8%" [ref=f9e376]
+            - cell "72.98 ms" [ref=f9e377]
+          - row [ref=f9e378]:
+            - cell "L25 · Original" [ref=f9e379]
+            - cell "72" [ref=f9e381]
+            - cell "73.61%" [ref=f9e382]
+            - cell "0.3040" [ref=f9e383]
+            - cell "0.1265" [ref=f9e384]
+            - cell "69.4%" [ref=f9e385]
+            - cell "53.10 ms" [ref=f9e386]
+          - row [ref=f9e387]:
+            - cell "L35 · Hard" [ref=f9e388]
+            - cell "111" [ref=f9e390]
+            - cell "41.44%" [ref=f9e391]
+            - cell "0.7299" [ref=f9e392]
+            - cell "0.1696" [ref=f9e393]
+            - cell "—" [ref=f9e394]
+            - cell "88.82 ms" [ref=f9e395]
+          - row [ref=f9e396]:
+            - cell "L25 · Hard" [ref=f9e397]
+            - cell "111" [ref=f9e399]
+            - cell "36.94%" [ref=f9e400]
+            - cell "0.7268" [ref=f9e401]
+            - cell "0.1883" [ref=f9e402]
+            - cell "—" [ref=f9e403]
+            - cell "62.27 ms" [ref=f9e404]
+      - generic [ref=f9e405]:
+        - generic [ref=f9e406]:
+          - heading "vs. autoregressive Gemma 4 E2B" [level=3] [ref=f9e407]
+          - paragraph [ref=f9e408]: 50 held-out samples, Colab L4. Base model prompted to answer; Jevma reads its decision head.
+        - table [ref=f9e410]:
+          - rowgroup [ref=f9e411]:
+            - row [ref=f9e412]:
+              - columnheader "Metric" [ref=f9e413]
+              - columnheader "google/gemma-4-E2B-it" [ref=f9e414]
+              - columnheader "p-hoep/jevma-4-E2B-it" [ref=f9e415]
+              - columnheader [ref=f9e416]
+          - rowgroup [ref=f9e417]:
+            - row [ref=f9e418]:
+              - cell "Top-1 accuracy" [ref=f9e419]
+              - cell "6.00%" [ref=f9e420]
+              - cell "70.00%" [ref=f9e421]
+              - cell "11.7× higher" [ref=f9e422]
+            - row [ref=f9e424]:
+              - cell "Parseable output" [ref=f9e425]
+              - cell "10.00%" [ref=f9e426]
+              - cell "100.00%" [ref=f9e427]
+              - cell "native" [ref=f9e428]
+            - row [ref=f9e430]:
+              - cell "p50 latency" [ref=f9e431]
+              - cell "80.69 ms" [ref=f9e432]
+              - cell "68.85 ms" [ref=f9e433]
+              - cell [ref=f9e434]
+            - row [ref=f9e435]:
+              - cell "p95 latency" [ref=f9e436]
+              - cell "1,112.92 ms" [ref=f9e437]
+              - cell "82.07 ms" [ref=f9e438]
+              - cell "13.6× faster" [ref=f9e439]
+            - row [ref=f9e441]:
+              - cell "Throughput" [ref=f9e442]
+              - cell "12.39 dec/s" [ref=f9e443]
+              - cell "14.52 dec/s" [ref=f9e444]
+              - cell [ref=f9e445]
+    - generic [ref=f9e447]:
+      - generic [ref=f9e448]:
+        - generic [ref=f9e449]:
+          - generic [ref=f9e450]: Model family
+          - heading "One model, every runtime" [level=2] [ref=f9e451]
+        - paragraph [ref=f9e452]:
+          - text: Every variant shares the pruned
+          - code [ref=f9e453]: Gemma4TextModel
+          - text: backbone and keeps the DecisionHead in full float32 to preserve calibration. All published on
+          - link "Hugging Face" [ref=f9e454] [cursor=pointer]:
+            - /url: https://huggingface.co/p-hoep
+          - text: .
+      - generic [ref=f9e455]:
+        - link "Jevma-4-E2B-it p-hoep/jevma-4-E2B-it Format bf16 · 35 layers Size 8.65 GB p50 68.9 ms Flagship. Highest accuracy on CUDA. View on Hugging Face" [ref=f9e456] [cursor=pointer]:
+          - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it
+          - generic [ref=f9e458]:
+            - generic [ref=f9e459]: Jevma-4-E2B-it
+            - generic [ref=f9e460]: p-hoep/jevma-4-E2B-it
+          - generic [ref=f9e461]:
+            - generic [ref=f9e462]:
+              - term [ref=f9e463]: Format
+              - definition [ref=f9e464]: bf16 · 35 layers
+            - generic [ref=f9e465]:
+              - term [ref=f9e466]: Size
+              - definition [ref=f9e467]: 8.65 GB
+            - generic [ref=f9e468]:
+              - term [ref=f9e469]: p50
+              - definition [ref=f9e470]: 68.9 ms
+          - paragraph [ref=f9e471]: Flagship. Highest accuracy on CUDA.
+          - generic [ref=f9e472]:
+            - text: View on Hugging Face
+            - generic [aria-hidden] [ref=f9e473]: →
+        - link "Jevma L25 · Early-exit p-hoep/jevma-4-E2B-it-L25 In this demo Format ONNX Q4 Size 1.86 GB p50 52.2 ms 25 of 35 layers, ~30% faster. Runs in the browser. View on Hugging Face" [ref=f9e474] [cursor=pointer]:
+          - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-L25
+          - generic [ref=f9e475]:
+            - generic [ref=f9e476]:
+              - generic [ref=f9e477]: Jevma L25 · Early-exit
+              - generic [ref=f9e478]: p-hoep/jevma-4-E2B-it-L25
+            - generic [ref=f9e479]: In this demo
+          - generic [ref=f9e480]:
+            - generic [ref=f9e481]:
+              - term [ref=f9e482]: Format
+              - definition [ref=f9e483]: ONNX Q4
+            - generic [ref=f9e484]:
+              - term [ref=f9e485]: Size
+              - definition [ref=f9e486]: 1.86 GB
+            - generic [ref=f9e487]:
+              - term [ref=f9e488]: p50
+              - definition [ref=f9e489]: 52.2 ms
+          - paragraph [ref=f9e490]: 25 of 35 layers, ~30% faster. Runs in the browser.
+          - generic [ref=f9e491]:
+            - text: View on Hugging Face
+            - generic [aria-hidden] [ref=f9e492]: →
+        - link "Jevma 4-bit p-hoep/jevma-4-E2B-it-4bit Format NF4 Size 6.06 GB p50 113 ms Lowest VRAM (6.46 GB peak) and best held-out KL. View on Hugging Face" [ref=f9e493] [cursor=pointer]:
+          - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-4bit
+          - generic [ref=f9e495]:
+            - generic [ref=f9e496]: Jevma 4-bit
+            - generic [ref=f9e497]: p-hoep/jevma-4-E2B-it-4bit
+          - generic [ref=f9e498]:
+            - generic [ref=f9e499]:
+              - term [ref=f9e500]: Format
+              - definition [ref=f9e501]: NF4
+            - generic [ref=f9e502]:
+              - term [ref=f9e503]: Size
+              - definition [ref=f9e504]: 6.06 GB
+            - generic [ref=f9e505]:
+              - term [ref=f9e506]: p50
+              - definition [ref=f9e507]: 113 ms
+          - paragraph [ref=f9e508]: Lowest VRAM (6.46 GB peak) and best held-out KL.
+          - generic [ref=f9e509]:
+            - text: View on Hugging Face
+            - generic [aria-hidden] [ref=f9e510]: →
+        - link "Jevma 8-bit p-hoep/jevma-4-E2B-it-8bit Format INT8 Size 6.91 GB p50 318 ms Best JevBench calibration (ECE 0.071 on original). View on Hugging Face" [ref=f9e511] [cursor=pointer]:
+          - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-8bit
+          - generic [ref=f9e513]:
+            - generic [ref=f9e514]: Jevma 8-bit
+            - generic [ref=f9e515]: p-hoep/jevma-4-E2B-it-8bit
+          - generic [ref=f9e516]:
+            - generic [ref=f9e517]:
+              - term [ref=f9e518]: Format
+              - definition [ref=f9e519]: INT8
+            - generic [ref=f9e520]:
+              - term [ref=f9e521]: Size
+              - definition [ref=f9e522]: 6.91 GB
+            - generic [ref=f9e523]:
+              - term [ref=f9e524]: p50
+              - definition [ref=f9e525]: 318 ms
+          - paragraph [ref=f9e526]: Best JevBench calibration (ECE 0.071 on original).
+          - generic [ref=f9e527]:
+            - text: View on Hugging Face
+            - generic [aria-hidden] [ref=f9e528]: →
+        - link "Jevma MLX 4-bit p-hoep/jevma-4-E2B-it-MLX-4bit Format MLX 4-bit Size 2.46 GB p50 ~306 ms Native Metal inference on Apple Silicon. View on Hugging Face" [ref=f9e529] [cursor=pointer]:
+          - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-MLX-4bit
+          - generic [ref=f9e531]:
+            - generic [ref=f9e532]: Jevma MLX 4-bit
+            - generic [ref=f9e533]: p-hoep/jevma-4-E2B-it-MLX-4bit
+          - generic [ref=f9e534]:
+            - generic [ref=f9e535]:
+              - term [ref=f9e536]: Format
+              - definition [ref=f9e537]: MLX 4-bit
+            - generic [ref=f9e538]:
+              - term [ref=f9e539]: Size
+              - definition [ref=f9e540]: 2.46 GB
+            - generic [ref=f9e541]:
+              - term [ref=f9e542]: p50
+              - definition [ref=f9e543]: ~306 ms
+          - paragraph [ref=f9e544]: Native Metal inference on Apple Silicon.
+          - generic [ref=f9e545]:
+            - text: View on Hugging Face
+            - generic [aria-hidden] [ref=f9e546]: →
+        - link "Jevma MLX 8-bit p-hoep/jevma-4-E2B-it-MLX-8bit Format MLX 8-bit Size 4.61 GB p50 — Higher-precision Metal inference on Apple Silicon. View on Hugging Face" [ref=f9e547] [cursor=pointer]:
+          - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-MLX-8bit
+          - generic [ref=f9e549]:
+            - generic [ref=f9e550]: Jevma MLX 8-bit
+            - generic [ref=f9e551]: p-hoep/jevma-4-E2B-it-MLX-8bit
+          - generic [ref=f9e552]:
+            - generic [ref=f9e553]:
+              - term [ref=f9e554]: Format
+              - definition [ref=f9e555]: MLX 8-bit
+            - generic [ref=f9e556]:
+              - term [ref=f9e557]: Size
+              - definition [ref=f9e558]: 4.61 GB
+            - generic [ref=f9e559]:
+              - term [ref=f9e560]: p50
+              - definition [ref=f9e561]: —
+          - paragraph [ref=f9e562]: Higher-precision Metal inference on Apple Silicon.
+          - generic [ref=f9e563]:
+            - text: View on Hugging Face
+            - generic [aria-hidden] [ref=f9e564]: →
+      - paragraph [ref=f9e565]: "p50 latencies: NVIDIA L4 for CUDA variants, Apple Silicon for MLX. Quantized CUDA variants trade speed for memory."
+    - generic [ref=f9e567]:
+      - generic [ref=f9e568]:
+        - generic [ref=f9e569]: How it works
+        - heading "A decision head, not a decoder loop" [level=2] [ref=f9e570]
+        - paragraph [ref=f9e571]:
+          - text: Vision, audio and
+          - code [ref=f9e572]: lm_head
+          - text: "towers are pruned (1,951 → 540 tensors). The final hidden state feeds a float32 MLP with dynamic logit masking, so every call returns exactly one valid distribution over 2–10 options: no sampling, no parsing, no retries."
+        - list [ref=f9e573]:
+          - listitem [ref=f9e574]:
+            - generic [ref=f9e575]: Stage 1
+            - generic [ref=f9e576]:
+              - generic [ref=f9e577]: Frozen-backbone head warm-up
+              - generic [ref=f9e578]: 4,000 steps · 1h 12m
+              - generic [ref=f9e579]: val KL 0.300 · top-1 64.7%
+          - listitem [ref=f9e580]:
+            - generic [ref=f9e581]: Stage 2
+            - generic [ref=f9e582]:
+              - generic [ref=f9e583]: QLoRA joint optimisation
+              - generic [ref=f9e584]: NF4, r=16, 5.36M params · 9h 15m
+              - generic [ref=f9e585]: val KL 0.132 · top-1 75.0%
+          - listitem [ref=f9e586]:
+            - generic [ref=f9e587]: Prune
+            - generic [ref=f9e588]:
+              - generic [ref=f9e589]: Text-only extraction
+              - generic [ref=f9e590]: 1,951 → 540 tensors
+              - generic [ref=f9e591]: 0.000000 parity diff
+          - listitem [ref=f9e592]:
+            - generic [ref=f9e593]: L25
+            - generic [ref=f9e594]:
+              - generic [ref=f9e595]: Early-exit truncation
+              - generic [ref=f9e596]: 25 layers + 100k-sample QLoRA recovery
+              - generic [ref=f9e597]: ~30% faster, ECE 0.042 (easy)
+        - paragraph [ref=f9e598]:
+          - text: Trained on
+          - link "SargeDev/jev-distill-corpus-v3" [ref=f9e599] [cursor=pointer]:
+            - /url: https://huggingface.co/datasets/SargeDev/jev-distill-corpus-v3
+          - text: (150k-sample slice, hash-split by context) on a single NVIDIA L4.
+      - generic [ref=f9e600]:
+        - generic [ref=f9e602]:
+          - generic [ref=f9e603]: Prompt
+          - generic [ref=f9e604]: Context + options A–J in the canonical System-1 template
+        - generic [ref=f9e607]:
+          - generic [ref=f9e608]: Pruned Gemma4TextModel decoder
+          - generic [ref=f9e609]: "35 layers (L25: 25) · hidden 1536 · QLoRA merged"
+        - generic [ref=f9e612]:
+          - generic [ref=f9e613]: DecisionHead · float32
+          - generic [ref=f9e614]: LayerNorm → Linear 1536→512 → GELU → Linear 512→10
+        - generic [ref=f9e617]:
+          - generic [ref=f9e618]: Dynamic logit mask
+          - generic [ref=f9e619]: Calibrated softmax over exactly N options
+        - code [ref=f9e621]: "# jevmma.py ships in the Hugging Face repo from jevmma import Jevmma model = Jevmma.from_pretrained(\"p-hoep/jevma-4-E2B-it-L25\") model.decide(context=\"…\", choices=[\"A\", \"B\", \"C\"])"
+  - contentinfo [ref=f9e622]:
+    - generic [ref=f9e623]:
+      - generic [ref=f9e624]:
+        - link "Jevma" [ref=f9e625] [cursor=pointer]:
+          - /url: "#top"
+        - paragraph [ref=f9e628]:
+          - text: Apache 2.0 · Built on
+          - link "Google Gemma 4 E2B" [ref=f9e629] [cursor=pointer]:
+            - /url: https://huggingface.co/google/gemma-4-E2B-it
+          - text: · Inspired by QJev-1.5B and JevBench
+      - navigation [ref=f9e630]:
+        - link "Hugging Face" [ref=f9e631] [cursor=pointer]:
+          - /url: https://huggingface.co/p-hoep/jevma-4-E2B-it-L25
+        - link "GitHub" [ref=f9e632] [cursor=pointer]:
+          - /url: https://github.com/P-Hoep/Jevmma-2b
+        - link "JevBench" [ref=f9e635] [cursor=pointer]:
+          - /url: https://github.com/fstandhartinger/jevbench
+        - link "Dataset" [ref=f9e636] [cursor=pointer]:
+          - /url: https://huggingface.co/datasets/SargeDev/jev-distill-corpus-v3

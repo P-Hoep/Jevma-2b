@@ -1,0 +1,76 @@
+- generic [ref=f3e3]:
+  - banner [ref=f3e4]:
+    - generic [ref=f3e5]:
+      - generic [ref=f3e7]: Jevma
+      - generic [ref=f3e8]: 4-E2B-it · L25 · decision playground
+    - generic [ref=f3e9]:
+      - button "Q4 · 1.86 GB · ONNX" [ref=f3e10] [cursor=pointer]
+      - generic [ref=f3e14]: WebGPU available
+  - main [ref=f3e16]:
+    - complementary [ref=f3e17]:
+      - generic [ref=f3e18]: Scenarios
+      - navigation [ref=f3e19]:
+        - button "Incident Ops DB primary saturated — 4 options" [ref=f3e20] [cursor=pointer]:
+          - generic [ref=f3e21]: Incident Ops
+          - generic [ref=f3e22]: DB primary saturated — 4 options
+        - 'button "Policy Gate: Deny Refund without receipt — 2 options" [ref=f3e23] [cursor=pointer]':
+          - generic [ref=f3e24]: "Policy Gate: Deny"
+          - generic [ref=f3e25]: Refund without receipt — 2 options
+        - 'button "Policy Gate: Approve Both conditions met — 2 options" [ref=f3e26] [cursor=pointer]':
+          - generic [ref=f3e27]: "Policy Gate: Approve"
+          - generic [ref=f3e28]: Both conditions met — 2 options
+        - button "Security Triage Root IAM login at 3am — 4 options" [ref=f3e29] [cursor=pointer]:
+          - generic [ref=f3e30]: Security Triage
+          - generic [ref=f3e31]: Root IAM login at 3am — 4 options
+        - button "Support Routing Duplicate charge — 5 options" [ref=f3e32] [cursor=pointer]:
+          - generic [ref=f3e33]: Support Routing
+          - generic [ref=f3e34]: Duplicate charge — 5 options
+        - button "Agent Tool Call Pick the right tool — 5 options" [ref=f3e35] [cursor=pointer]:
+          - generic [ref=f3e36]: Agent Tool Call
+          - generic [ref=f3e37]: Pick the right tool — 5 options
+        - button "Code Review Gate SQL injection in PR — 3 options" [ref=f3e38] [cursor=pointer]:
+          - generic [ref=f3e39]: Code Review Gate
+          - generic [ref=f3e40]: SQL injection in PR — 3 options
+        - button "Safety Triage Chest pain call — 4 options" [ref=f3e41] [cursor=pointer]:
+          - generic [ref=f3e42]: Safety Triage
+          - generic [ref=f3e43]: Chest pain call — 4 options
+        - button "50/50 Uncertainty Fair coin flip — 2 options" [ref=f3e44] [cursor=pointer]:
+          - generic [ref=f3e45]: 50/50 Uncertainty
+          - generic [ref=f3e46]: Fair coin flip — 2 options
+        - button "10-Choice Stress Test Classify a headline — 10 options" [ref=f3e47] [cursor=pointer]:
+          - generic [ref=f3e48]: 10-Choice Stress Test
+          - generic [ref=f3e49]: Classify a headline — 10 options
+      - generic [ref=f3e50] [cursor=pointer]: Auto-run on select
+      - button "+ Blank scenario Write your own context and options" [ref=f3e52] [cursor=pointer]:
+        - generic [ref=f3e53]: + Blank scenario
+        - generic [ref=f3e54]: Write your own context and options
+    - generic [ref=f3e55]:
+      - generic [ref=f3e56]: Context
+      - textbox "Describe the situation the model should decide on…" [ref=f3e57]: Production database primary replica CPU reached 100% and connection pool is exhausted.
+      - generic [ref=f3e58]:
+        - generic [ref=f3e59]: Options
+        - generic [ref=f3e60]: 4 / 10
+      - generic [ref=f3e61]:
+        - generic [ref=f3e62]:
+          - generic [ref=f3e63]: A
+          - textbox "Option A" [ref=f3e64]: Trigger immediate automated failover to standby replica
+          - button "Remove option A" [ref=f3e65] [cursor=pointer]: ×
+        - generic [ref=f3e66]:
+          - generic [ref=f3e67]: B
+          - textbox "Option B" [ref=f3e68]: Restart the primary database daemon immediately
+          - button "Remove option B" [ref=f3e69] [cursor=pointer]: ×
+        - generic [ref=f3e70]:
+          - generic [ref=f3e71]: C
+          - textbox "Option C" [ref=f3e72]: Double connection pool limits without scaling compute
+          - button "Remove option C" [ref=f3e73] [cursor=pointer]: ×
+        - generic [ref=f3e74]:
+          - generic [ref=f3e75]: D
+          - textbox "Option D" [ref=f3e76]: Silence alerts and monitor for next 15 minutes
+          - button "Remove option D" [ref=f3e77] [cursor=pointer]: ×
+        - button "+ Add option" [ref=f3e78] [cursor=pointer]
+      - button "Load model & run ⌘↵" [ref=f3e80] [cursor=pointer]:
+        - text: Load model & run
+        - generic [ref=f3e81]: ⌘↵
+    - generic [ref=f3e83]:
+      - heading "Single-pass decisions, on your GPU" [level=2] [ref=f3e85]
+      - paragraph [ref=f3e86]: Pick a scenario or write your own, then run. The 1.86 GB Q4 model downloads once, is cached in your browser, and runs entirely on-device via WebGPU. Nothing leaves your machine.
