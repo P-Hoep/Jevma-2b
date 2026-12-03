@@ -64,7 +64,14 @@ def main() -> None:
     parser.add_argument("--source", type=str, default="p-hoep/jevma-4-E2B-it", help="Local pruned bf16 dir or HF repo")
     parser.add_argument("--base-hf-repo", type=str, default="p-hoep/jevma-4-E2B-it")
     parser.add_argument("--out-root", type=str, default="artifacts")
-    parser.add_argument("--bits", nargs="+", type=int, default=[4, 8], choices=[4, 6, 8])
+    parser.add_argument("--bits", nargs="+", type=int, default=[4, 8], choices=[2, 3, 4, 6, 8])
+    parser.add_argument(
+        "--quant-predicate",
+        type=str,
+        default=None,
+        choices=["mixed_2_6", "mixed_3_4", "mixed_3_6", "mixed_4_6"],
+        help="Optional mlx_lm mixed quantization recipe (e.g., mixed_2_6).",
+    )
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--private", action="store_true")
     args = parser.parse_args()
@@ -106,28 +113,29 @@ def main() -> None:
         from jevmma_mlx import JevmmaMLX
 
         for bits in args.bits:
-            out_dir = Path(args.out_root) / f"{base_name}-MLX-{bits}bit"
-            variant_repo = f"{args.base_hf_repo}-MLX-{bits}bit"
+            suffix = f"MLX-{args.quant_predicate}" if args.quant_predicate else f"MLX-{bits}bit"
+            out_dir = Path(args.out_root) / f"{base_name}-{suffix}"
+            variant_repo = f"{args.base_hf_repo}-{suffix}"
             if out_dir.exists():
                 shutil.rmtree(out_dir)
 
-            print(f"\n[MLX {bits}-bit] Converting {staging_dir} -> {out_dir}...")
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "mlx_lm",
-                    "convert",
-                    "--hf-path",
-                    str(staging_dir),
-                    "--mlx-path",
-                    str(out_dir),
-                    "-q",
-                    "--q-bits",
-                    str(bits),
-                ],
-                check=True,
-            )
+            print(f"\n[{suffix}] Converting {staging_dir} -> {out_dir}...")
+            cmd = [
+                sys.executable,
+                "-m",
+                "mlx_lm",
+                "convert",
+                "--hf-path",
+                str(staging_dir),
+                "--mlx-path",
+                str(out_dir),
+                "-q",
+                "--q-bits",
+                str(bits),
+            ]
+            if args.quant_predicate:
+                cmd.extend(["--quant-predicate", args.quant_predicate])
+            subprocess.run(cmd, check=True)
 
             # Copy unquantized float32 DecisionHead + Mac MLX SDK + License + Model Card
             for fname in ("decision_head.safetensors", "decision_head_config.json"):
