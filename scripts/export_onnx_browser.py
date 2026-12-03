@@ -235,7 +235,7 @@ def main() -> None:
         "--stage",
         type=str,
         default="all",
-        choices=["all", "export_fp16", "q4", "q8", "fp16"],
+        choices=["all", "export_fp16", "q4_matmul", "q4_gather", "q8", "fp16"],
         help="Run all stages in isolated subprocesses (12 GB RAM safe) or a single stage.",
     )
     args = parser.parse_args()
@@ -243,13 +243,15 @@ def main() -> None:
     out_root = Path(args.out_root)
     out_root.mkdir(parents=True, exist_ok=True)
     fp16_staging_dir = Path("/tmp/jevmma_onnx_fp16_staging")
+    q4_matmul_dir = Path("/tmp/jevmma_onnx_q4_matmul")
     ref_probs_path = fp16_staging_dir / "ref_probs.json"
     fp16_onnx = fp16_staging_dir / "model.onnx"
+    q4_matmul_onnx = q4_matmul_dir / "model.onnx"
     summary_path = out_root / "browser_quants_summary.json"
 
     # Orchestrator mode: run each heavy stage in its own fresh Python subprocess so OS reclaims 100% RAM!
     if args.stage == "all":
-        stages = ["export_fp16", "q4"]
+        stages = ["export_fp16", "q4_matmul", "q4_gather"]
         if not args.skip_q8:
             stages.append("q8")
         if not args.skip_fp16:
@@ -266,6 +268,7 @@ def main() -> None:
             subprocess.run(cmd, check=True)
 
         shutil.rmtree(fp16_staging_dir, ignore_errors=True)
+        shutil.rmtree(q4_matmul_dir, ignore_errors=True)
         results = _load_summary(summary_path)
         print("\n" + "=" * 86)
         print(f"{'Variant':<18} | {'Disk GB':>8} | {'Top-1 Parity':>12} | {'Max Prob Diff':>13} | {'p50 ms':>10}")
@@ -335,17 +338,48 @@ def main() -> None:
     demo_html = demo_template.read_text(encoding="utf-8") if demo_template.exists() else BROWSER_DEMO_HTML
     results = _load_summary(summary_path)
 
-    if args.stage in ("q4", "q8"):
+    if args.stage == "q4_matmul":
         from onnxruntime.quantization import quant_utils
         from onnxruntime.quantization.matmul_nbits_quantizer import (
             DefaultWeightOnlyQuantConfig,
             MatMulNBitsQuantizer,
         )
 
-        bits = 4 if args.stage == "q4" else 8
-        key_name = "onnx_q4_webgpu" if bits == 4 else "onnx_q8"
-        target_dir = out_root / key_name
-        print(f"\nQuantizing to {key_name} ({bits}-bit MatMul + Gather) -> {target_dir}...")
+        print(f"\n[Pass 1/2] Quantizing MatMul layers to 4-bit -> {q4_matmul_dir}...")
+        shutil.rmtree(q4_matmul_dir, ignore_errors=True)
+        q4_matmul_dir.mkdir(parents=True, exist_ok=True)
+        q_config = DefaultWeightOnlyQuantConfig(
+            block_size=32,
+            is_symmetric=True,
+            accuracy_level=4,
+            quant_format=quant_utils.QuantFormat.QOperator,
+            op_types_to_quantize=("MatMul",),
+            quant_axes=(("MatMul", 0),),
+            bits=4,
+        )
+        quantizer = MatMulNBitsQuantizer(
+            model=str(fp16_onnx),
+            bits=4,
+            block_size=32,
+            is_symmetric=True,
+            accuracy_level=4,
+            nodes_to_exclude=["out_proj"],
+            algo_config=q_config,
+        )
+        quantizer.process()
+        quantizer.model.save_model_to_file(str(q4_matmul_onnx), use_external_data_format=True)
+        print(f"Saved intermediate 4-bit MatMul model ({dir_size_gb(q4_matmul_dir):.2f} GB)")
+        return
+
+    if args.stage == "q4_gather":
+        from onnxruntime.quantization import quant_utils
+        from onnxruntime.quantization.matmul_nbits_quantizer import (
+            DefaultWeightOnlyQuantConfig,
+            MatMulNBitsQuantizer,
+        )
+
+        target_dir = out_root / "onnx_q4_webgpu"
+        print(f"\n[Pass 2/2] Quantizing Gather embeddings to 4-bit -> {target_dir}...")
         shutil.rmtree(target_dir, ignore_errors=True)
         target_dir.mkdir(parents=True, exist_ok=True)
         target_onnx = target_dir / "model.onnx"
@@ -355,13 +389,61 @@ def main() -> None:
             is_symmetric=True,
             accuracy_level=4,
             quant_format=quant_utils.QuantFormat.QOperator,
-            op_types_to_quantize=("MatMul", "Gather"),
-            quant_axes=(("MatMul", 0), ("Gather", 1)),
-            bits=bits,
+            op_types_to_quantize=("Gather",),
+            quant_axes=(("Gather", 1),),
+            bits=4,
+        )
+        quantizer = MatMulNBitsQuantizer(
+            model=str(q4_matmul_onnx),
+            bits=4,
+            block_size=32,
+            is_symmetric=True,
+            accuracy_level=4,
+            algo_config=q_config,
+        )
+        quantizer.process()
+        quantizer.model.save_model_to_file(str(target_onnx), use_external_data_format=True)
+        del quantizer
+        gc.collect()
+        shutil.rmtree(q4_matmul_dir, ignore_errors=True)
+
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(args.source_model)
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
+        tokenizer.save_pretrained(target_dir)
+        (target_dir / "demo_browser.html").write_text(demo_html, encoding="utf-8")
+        results["onnx_q4_webgpu"] = benchmark_onnx_model(target_onnx, tokenizer, TEST_CASES, ref_probs)
+        _save_summary(summary_path, results)
+        print("  onnx_q4_webgpu result:", results["onnx_q4_webgpu"])
+        return
+
+    if args.stage == "q8":
+        from onnxruntime.quantization import quant_utils
+        from onnxruntime.quantization.matmul_nbits_quantizer import (
+            DefaultWeightOnlyQuantConfig,
+            MatMulNBitsQuantizer,
+        )
+
+        target_dir = out_root / "onnx_q8"
+        print(f"\nQuantizing to onnx_q8 (8-bit MatMul) -> {target_dir}...")
+        shutil.rmtree(target_dir, ignore_errors=True)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target_onnx = target_dir / "model.onnx"
+
+        q_config = DefaultWeightOnlyQuantConfig(
+            block_size=32,
+            is_symmetric=True,
+            accuracy_level=4,
+            quant_format=quant_utils.QuantFormat.QOperator,
+            op_types_to_quantize=("MatMul",),
+            quant_axes=(("MatMul", 0),),
+            bits=8,
         )
         quantizer = MatMulNBitsQuantizer(
             model=str(fp16_onnx),
-            bits=bits,
+            bits=8,
             block_size=32,
             is_symmetric=True,
             accuracy_level=4,
@@ -370,7 +452,6 @@ def main() -> None:
         )
         quantizer.process()
         quantizer.model.save_model_to_file(str(target_onnx), use_external_data_format=True)
-        # Release the 6.2 GB FP16 proto BEFORE importing transformers or loading ONNX Runtime!
         del quantizer
         gc.collect()
 
@@ -381,9 +462,9 @@ def main() -> None:
             tokenizer.pad_token = tokenizer.eos_token
         tokenizer.save_pretrained(target_dir)
         (target_dir / "demo_browser.html").write_text(demo_html, encoding="utf-8")
-        results[key_name] = benchmark_onnx_model(target_onnx, tokenizer, TEST_CASES, ref_probs)
+        results["onnx_q8"] = benchmark_onnx_model(target_onnx, tokenizer, TEST_CASES, ref_probs)
         _save_summary(summary_path, results)
-        print(f"  {key_name} result:", results[key_name])
+        print("  onnx_q8 result:", results["onnx_q8"])
         return
 
     if args.stage == "fp16":
