@@ -64,14 +64,16 @@ def main() -> None:
     parser.add_argument("--source", type=str, default="p-hoep/jevma-4-E2B-it", help="Local pruned bf16 dir or HF repo")
     parser.add_argument("--base-hf-repo", type=str, default="p-hoep/jevma-4-E2B-it")
     parser.add_argument("--out-root", type=str, default="artifacts")
-    parser.add_argument("--bits", nargs="+", type=int, default=[4, 8], choices=[4, 8])
+    parser.add_argument("--bits", nargs="+", type=int, default=[4, 8], choices=[4, 6, 8])
     parser.add_argument("--upload", action="store_true")
     parser.add_argument("--private", action="store_true")
     args = parser.parse_args()
 
-    repo_root = Path(".")
+    repo_root = Path(__file__).resolve().parent.parent
+    base_name = args.base_hf_repo.split("/")[-1]
     src_path = Path(args.source)
     if not src_path.is_dir():
+        print(f"Downloading latest {args.source} from Hugging Face Hub...")
         src_path = Path(snapshot_download(repo_id=args.source))
 
     # mlx_lm's gemma4_text.Model expects weight keys prefixed with 'model.'
@@ -100,8 +102,11 @@ def main() -> None:
     del prefixed_weights
 
     try:
+        sys.path.insert(0, str(repo_root / "hf_bundle"))
+        from jevmma_mlx import JevmmaMLX
+
         for bits in args.bits:
-            out_dir = Path(args.out_root) / f"jevma-4-E2B-it-MLX-{bits}bit"
+            out_dir = Path(args.out_root) / f"{base_name}-MLX-{bits}bit"
             variant_repo = f"{args.base_hf_repo}-MLX-{bits}bit"
             if out_dir.exists():
                 shutil.rmtree(out_dir)
@@ -137,6 +142,20 @@ def main() -> None:
             size_gb = sum(f.stat().st_size for f in out_dir.rglob("*") if f.is_file()) / (1024**3)
             print(f"[MLX {bits}-bit] Exported to {out_dir} ({size_gb:.2f} GB)")
 
+            # Quick local Apple Silicon Metal smoke test before uploading
+            print(f"[MLX {bits}-bit] Running Metal smoke test...")
+            m = JevmmaMLX.from_pretrained(str(out_dir))
+            res = m.decide(
+                context="Production database primary replica CPU reached 100% and connection pool is exhausted.",
+                choices=[
+                    "Trigger automated failover to standby replica",
+                    "Restart primary daemon immediately",
+                    "Silence alerts and wait 15 minutes",
+                ],
+            )
+            print(f"[MLX {bits}-bit] Smoke test OK: best='{res['best_choice']}', probs={[round(p, 4) for p in res['raw_probabilities']]}, latency={res['latency_ms']} ms")
+            del m
+
             if args.upload:
                 api = HfApi()
                 api.create_repo(repo_id=variant_repo, repo_type="model", private=args.private, exist_ok=True)
@@ -144,7 +163,7 @@ def main() -> None:
                     folder_path=str(out_dir),
                     repo_id=variant_repo,
                     repo_type="model",
-                    commit_message=f"Upload Apple Silicon MLX {bits}-bit variant",
+                    commit_message=f"Upload Apple Silicon MLX {bits}-bit variant ({size_gb:.2f} GB)",
                 )
                 print(f"Published: https://huggingface.co/{variant_repo}")
     finally:
