@@ -152,11 +152,13 @@ def encode_with_option_spans(
     question: str | None = None,
     key_style: str = "alpha",
     max_length: int = 2048,
+    pause_token_ids: Sequence[int] | None = None,
     native_gemma4: bool = False,
 ) -> tuple[list[int], list[int], int]:
     """Tokenize with middle-truncated context and return (input_ids, option_end_indices, decision_idx)."""
     keys = KEY_STYLES[key_style]
     turn_start, turn_end = get_turn_tokens(native_gemma4)
+    pause_ids = list(pause_token_ids or [])
 
     prefix_str = f"{turn_start}Evaluate the context and assign calibrated decision probabilities to each option."
     context_clean = (context or "").strip()
@@ -180,7 +182,7 @@ def encode_with_option_spans(
     context_ids = tokenizer.encode(context_clean, add_special_tokens=False) if context_clean else []
 
     opts_total_len = sum(len(c) for c in option_chunks)
-    budget = max_length - len(prefix_ids) - len(mid_ids) - opts_total_len - len(footer_ids)
+    budget = max_length - len(prefix_ids) - len(mid_ids) - opts_total_len - len(footer_ids) - len(pause_ids)
     if budget < 0:
         context_ids = []
     elif len(context_ids) > budget:
@@ -199,6 +201,7 @@ def encode_with_option_spans(
         ids.extend(chunk)
         option_end_indices.append(len(ids) - 1)
     ids.extend(footer_ids)
+    ids.extend(pause_ids)
     decision_idx = len(ids) - 1
     return ids, option_end_indices, decision_idx
 
@@ -422,12 +425,14 @@ class _EquivariantSpanDataset(Dataset):
         max_length: int,
         native_gemma4: bool,
         permute_choices: bool = True,
+        pause_ids: Sequence[int] | None = None,
     ):
         self.records = list(records)
         self.tokenizer = tokenizer
         self.max_length = max_length
         self.native_gemma4 = native_gemma4
         self.permute_choices = permute_choices
+        self.pause_ids = list(pause_ids or [])
 
     def __len__(self) -> int:
         return len(self.records)
@@ -448,6 +453,7 @@ class _EquivariantSpanDataset(Dataset):
             choices,
             r.get("question"),
             max_length=self.max_length,
+            pause_token_ids=self.pause_ids,
             native_gemma4=self.native_gemma4,
         )
         return {"input_ids": ids, "opt_ends": opt_ends, "dec_idx": dec_idx, "probs": probs, "num_choices": k}
@@ -461,31 +467,41 @@ class _PauseTokenDataset(Dataset):
         max_length: int,
         pause_ids: Sequence[int],
         native_gemma4: bool,
+        permute_choices: bool = False,
     ):
         self.records = list(records)
         self.tokenizer = tokenizer
         self.max_length = max_length
         self.pause_ids = list(pause_ids)
         self.native_gemma4 = native_gemma4
+        self.permute_choices = permute_choices
 
     def __len__(self) -> int:
         return len(self.records)
 
     def __getitem__(self, idx: int) -> dict[str, Any]:
         r = self.records[idx]
+        choices = list(r["choices"])
+        raw_probs = list(r["probs"])
+        k = len(choices)
+        if self.permute_choices and k >= 2:
+            perm = list(range(k))
+            random.shuffle(perm)
+            choices = [choices[i] for i in perm]
+            raw_probs = [raw_probs[i] for i in perm]
         ids = encode_middle_truncated(
             self.tokenizer,
             r["context"],
-            r["choices"],
+            choices,
             r.get("question"),
             max_length=self.max_length,
             pause_token_ids=self.pause_ids,
             native_gemma4=self.native_gemma4,
         )
         probs = [0.0] * 10
-        for i, p in enumerate(r["probs"]):
+        for i, p in enumerate(raw_probs):
             probs[i] = p
-        return {"input_ids": ids, "probs": probs, "num_choices": len(r["choices"])}
+        return {"input_ids": ids, "probs": probs, "num_choices": k}
 
 
 # ── In-Process JevBench FastAPI Server ────────────────────────────────────────
@@ -1352,6 +1368,353 @@ class AblationRunner:
             return F.softmax(logits[:, : len(choices)], dim=-1)[0].cpu().tolist()
 
         return self.benchmark(f"4_skip_readout_{'_'.join(map(str, fusion_layers))}", predict_skip)
+
+    # ── Experiment 0c: Middle-Truncation @ 1024 (isolate length OOD vs truncation) ──
+
+    def run_exp0c_middle1024(self) -> dict[str, Any]:
+        """Quick zero-retrain check: middle-truncation at 1024 vs right-truncation at 1024 and middle at 2048."""
+        assert self.base_backbone is not None and self.base_head is not None
+
+        @torch.inference_mode()
+        def predict_middle1024(context: str, choices: Sequence[str], question: str | None = None) -> list[float]:
+            ids = encode_middle_truncated(
+                self.tokenizer,
+                context,
+                choices,
+                question,
+                max_length=1024,
+                native_gemma4=self.cfg.use_native_gemma4_turns,
+            )
+            input_ids = torch.tensor([ids], dtype=torch.long, device=self.device)
+            pooled = extract_last_token_hidden_state(self.base_backbone, input_ids, torch.ones_like(input_ids))
+            logits = self.base_head(pooled, num_choices=torch.tensor([len(choices)], device=self.device))
+            return F.softmax(logits[:, : len(choices)], dim=-1)[0].cpu().tolist()
+
+        return self.benchmark("0c_fix_middle1024", predict_middle1024)
+
+    # ── Experiment 5: Winner Combo A — Pause Tokens x6 + Option Permutation (Zero Export Friction) ──
+
+    def run_exp5_combo_a_pause_perm(
+        self,
+        max_steps: int = 1800,
+        eval_lengths: tuple[int, ...] = (1024, 2048),
+        save_dir: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Combo A: Existing DecisionHead + 6 Pause Tokens + Random Option Permutation + Merged LoRA Eval."""
+        assert self.base_head is not None
+        gc.collect()
+        torch.cuda.empty_cache()
+
+        pause_ids = resolve_pause_token_ids(self.tokenizer, self.cfg.num_pause_tokens)
+        print(f"[Combo A] Pause x{len(pause_ids)} + Option Permutation | steps={max_steps} | pause_ids={pause_ids}")
+
+        backbone = load_backbone(
+            self.cfg.base_model_id, torch_dtype=self.dtype, device_map={"": self.device}, attn_implementation="sdpa"
+        )
+        head = copy.deepcopy(self.base_head).to(self.device)
+
+        target_mods = resolve_lora_target_modules(
+            backbone, ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+        )
+        backbone = get_peft_model(
+            backbone,
+            LoraConfig(
+                r=self.cfg.lora_r,
+                lora_alpha=self.cfg.lora_alpha,
+                lora_dropout=self.cfg.lora_dropout,
+                target_modules=target_mods,
+                bias="none",
+            ),
+        )
+        backbone.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        backbone.train()
+        head.train()
+
+        loader = DataLoader(
+            _PauseTokenDataset(
+                self.train_records,
+                self.tokenizer,
+                max_length=self.cfg.max_length_train,
+                pause_ids=pause_ids,
+                native_gemma4=self.cfg.use_native_gemma4_turns,
+                permute_choices=True,
+            ),
+            batch_size=self.cfg.lora_batch_size,
+            shuffle=True,
+            collate_fn=self._collate_pause,
+        )
+        trainable_backbone = [p for p in backbone.parameters() if p.requires_grad]
+        opt = torch.optim.AdamW(
+            [
+                {"params": trainable_backbone, "lr": self.cfg.lora_lr},
+                {"params": head.parameters(), "lr": self.cfg.lora_lr * 2.0},
+            ],
+            weight_decay=0.01,
+        )
+        sched = get_cosine_schedule_with_warmup(
+            opt, num_warmup_steps=max(40, max_steps // 10), num_training_steps=max_steps
+        )
+
+        step = 0
+        pbar = tqdm(total=max_steps, desc=f"Combo A (Pause x{len(pause_ids)} + Perm)")
+        opt.zero_grad()
+        while step < max_steps:
+            for bi, batch in enumerate(loader):
+                pooled = extract_last_token_hidden_state(
+                    backbone, batch["input_ids"].to(self.device), batch["attention_mask"].to(self.device)
+                )
+                logits = head(pooled, num_choices=batch["num_choices"].to(self.device))
+                loss = (
+                    masked_kl_distillation_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
+                    / self.cfg.lora_grad_accum
+                )
+                loss.backward()
+                if (bi + 1) % self.cfg.lora_grad_accum == 0:
+                    torch.nn.utils.clip_grad_norm_(list(head.parameters()) + trainable_backbone, 1.0)
+                    opt.step()
+                    sched.step()
+                    opt.zero_grad()
+                    step += 1
+                    pbar.update(1)
+                    pbar.set_postfix(loss=f"{loss.item() * self.cfg.lora_grad_accum:.4f}")
+                    if step >= max_steps:
+                        break
+        pbar.close()
+
+        # Merge LoRA into base weights for true production latency
+        backbone.eval()
+        merged_backbone = backbone.merge_and_unload().eval()
+        head.eval()
+
+        if save_dir is not None:
+            out_dir = Path(save_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            merged_backbone.save_pretrained(out_dir)
+            self.tokenizer.save_pretrained(out_dir)
+            head.save_pretrained(out_dir)
+            (out_dir / "pause_tokens.json").write_text(json.dumps({"pause_token_ids": pause_ids}, indent=2) + "\n")
+            print(f"[Combo A] Saved merged checkpoint to {out_dir}")
+
+        rows = []
+        for max_len in eval_lengths:
+            @torch.inference_mode()
+            def _predict(context: str, choices: Sequence[str], question: str | None = None, _ml: int = max_len) -> list[float]:
+                ids = encode_middle_truncated(
+                    self.tokenizer,
+                    context,
+                    choices,
+                    question,
+                    max_length=_ml,
+                    pause_token_ids=pause_ids,
+                    native_gemma4=self.cfg.use_native_gemma4_turns,
+                )
+                input_ids = torch.tensor([ids], dtype=torch.long, device=self.device)
+                pooled = extract_last_token_hidden_state(merged_backbone, input_ids, torch.ones_like(input_ids))
+                logits = head(pooled, num_choices=torch.tensor([len(choices)], device=self.device))
+                return F.softmax(logits[:, : len(choices)], dim=-1)[0].cpu().tolist()
+
+            rows.append(self.benchmark(f"5_comboA_pause_perm_{max_steps}s_len{max_len}", _predict))
+
+        del merged_backbone, backbone
+        gc.collect()
+        torch.cuda.empty_cache()
+        return rows
+
+    # ── Experiment 6: Winner Combo B — Equivariant Option Head + Pause Tokens x6 ──
+
+    def run_exp6_combo_b_equiv_pause(
+        self,
+        max_steps: int = 2000,
+        warmup_steps: int = 300,
+        eval_lengths: tuple[int, ...] = (1024, 2048),
+        save_dir: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Combo B: EquivariantOptionHead + 6 Pause Tokens + Permutation Aug + Merged LoRA Eval."""
+        gc.collect()
+        torch.cuda.empty_cache()
+
+        pause_ids = resolve_pause_token_ids(self.tokenizer, self.cfg.num_pause_tokens)
+        print(f"[Combo B] EquivariantHead + Pause x{len(pause_ids)} | warmup={warmup_steps}, steps={max_steps}")
+
+        backbone = load_backbone(
+            self.cfg.base_model_id, torch_dtype=self.dtype, device_map={"": self.device}, attn_implementation="sdpa"
+        )
+        head = EquivariantOptionHead(
+            hidden_size=self.hidden_size,
+            proj_dim=512,
+            num_heads=4,
+            use_learned_temp=self.cfg.equiv_use_learned_temp,
+            tau_min=self.cfg.tau_min,
+        ).to(self.device)
+
+        loader = DataLoader(
+            _EquivariantSpanDataset(
+                self.train_records,
+                self.tokenizer,
+                max_length=self.cfg.max_length_train,
+                native_gemma4=self.cfg.use_native_gemma4_turns,
+                permute_choices=True,
+                pause_ids=pause_ids,
+            ),
+            batch_size=self.cfg.lora_batch_size,
+            shuffle=True,
+            collate_fn=self._collate_equiv,
+        )
+
+        # Stage A: Frozen-backbone head warmup
+        backbone.eval()
+        for p in backbone.parameters():
+            p.requires_grad_(False)
+
+        opt_a = torch.optim.AdamW(head.parameters(), lr=5e-4, weight_decay=0.01)
+        head.train()
+        step_a = 0
+        pbar_a = tqdm(total=warmup_steps, desc="Combo B Stage A (Warmup)")
+        opt_a.zero_grad()
+        while step_a < warmup_steps:
+            for bi, batch in enumerate(loader):
+                with torch.no_grad():
+                    hidden = extract_full_hidden_states(
+                        backbone, batch["input_ids"].to(self.device), batch["attention_mask"].to(self.device)
+                    )
+                opt_h, dec_h = gather_option_and_decision_states(
+                    hidden, batch["opt_ends"].to(self.device), batch["dec_idx"].to(self.device)
+                )
+                logits = head(opt_h, dec_h, batch["opt_mask"].to(self.device))
+                loss = (
+                    masked_kl_distillation_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
+                    + 0.25 * masked_brier_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
+                ) / self.cfg.lora_grad_accum
+                loss.backward()
+                if (bi + 1) % self.cfg.lora_grad_accum == 0:
+                    torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
+                    opt_a.step()
+                    opt_a.zero_grad()
+                    step_a += 1
+                    pbar_a.update(1)
+                    pbar_a.set_postfix(loss=f"{loss.item() * self.cfg.lora_grad_accum:.4f}")
+                    if step_a >= warmup_steps:
+                        break
+        pbar_a.close()
+
+        # Stage B: Joint LoRA + EquivariantOptionHead
+        target_mods = resolve_lora_target_modules(
+            backbone, ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+        )
+        backbone = get_peft_model(
+            backbone,
+            LoraConfig(
+                r=self.cfg.lora_r,
+                lora_alpha=self.cfg.lora_alpha,
+                lora_dropout=self.cfg.lora_dropout,
+                target_modules=target_mods,
+                bias="none",
+            ),
+        )
+        backbone.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        backbone.train()
+
+        trainable_backbone = [p for p in backbone.parameters() if p.requires_grad]
+        opt_b = torch.optim.AdamW(
+            [
+                {"params": trainable_backbone, "lr": self.cfg.lora_lr},
+                {"params": head.parameters(), "lr": self.cfg.lora_lr * 2.0},
+            ],
+            weight_decay=0.01,
+        )
+        sched_b = get_cosine_schedule_with_warmup(
+            opt_b, num_warmup_steps=max(40, max_steps // 10), num_training_steps=max_steps
+        )
+
+        step_b = 0
+        pbar_b = tqdm(total=max_steps, desc="Combo B Stage B (LoRA + Equiv + Pause)")
+        opt_b.zero_grad()
+        while step_b < max_steps:
+            for bi, batch in enumerate(loader):
+                hidden = extract_full_hidden_states(
+                    backbone, batch["input_ids"].to(self.device), batch["attention_mask"].to(self.device)
+                )
+                opt_h, dec_h = gather_option_and_decision_states(
+                    hidden, batch["opt_ends"].to(self.device), batch["dec_idx"].to(self.device)
+                )
+                logits = head(opt_h, dec_h, batch["opt_mask"].to(self.device))
+                loss = (
+                    masked_kl_distillation_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
+                    + 0.25 * masked_brier_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
+                ) / self.cfg.lora_grad_accum
+                loss.backward()
+                if (bi + 1) % self.cfg.lora_grad_accum == 0:
+                    torch.nn.utils.clip_grad_norm_(list(head.parameters()) + trainable_backbone, 1.0)
+                    opt_b.step()
+                    sched_b.step()
+                    opt_b.zero_grad()
+                    step_b += 1
+                    pbar_b.update(1)
+                    pbar_b.set_postfix(loss=f"{loss.item() * self.cfg.lora_grad_accum:.4f}")
+                    if step_b >= max_steps:
+                        break
+        pbar_b.close()
+
+        # Merge LoRA into base weights for true production latency
+        backbone.eval()
+        merged_backbone = backbone.merge_and_unload().eval()
+        head.eval()
+
+        if save_dir is not None:
+            from safetensors.torch import save_file
+
+            out_dir = Path(save_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            merged_backbone.save_pretrained(out_dir)
+            self.tokenizer.save_pretrained(out_dir)
+            state = {k: v.detach().cpu().float().contiguous() for k, v in head.state_dict().items()}
+            save_file(state, str(out_dir / "equivariant_head.safetensors"))
+            (out_dir / "equivariant_head_config.json").write_text(
+                json.dumps(
+                    {
+                        "hidden_size": self.hidden_size,
+                        "proj_dim": 512,
+                        "num_heads": 4,
+                        "use_learned_temp": self.cfg.equiv_use_learned_temp,
+                        "tau_min": self.cfg.tau_min,
+                        "pause_token_ids": pause_ids,
+                    },
+                    indent=2,
+                )
+                + "\n"
+            )
+            print(f"[Combo B] Saved merged checkpoint to {out_dir}")
+
+        rows = []
+        for max_len in eval_lengths:
+            @torch.inference_mode()
+            def _predict(context: str, choices: Sequence[str], question: str | None = None, _ml: int = max_len) -> list[float]:
+                ids, opt_ends, dec_idx = encode_with_option_spans(
+                    self.tokenizer,
+                    context,
+                    choices,
+                    question,
+                    max_length=_ml,
+                    pause_token_ids=pause_ids,
+                    native_gemma4=self.cfg.use_native_gemma4_turns,
+                )
+                input_ids = torch.tensor([ids], dtype=torch.long, device=self.device)
+                hidden = extract_full_hidden_states(merged_backbone, input_ids, torch.ones_like(input_ids))
+                opt_h, dec_h = gather_option_and_decision_states(
+                    hidden,
+                    torch.tensor([opt_ends], dtype=torch.long, device=self.device),
+                    torch.tensor([dec_idx], dtype=torch.long, device=self.device),
+                )
+                opt_mask = torch.ones((1, len(choices)), dtype=torch.bool, device=self.device)
+                logits = head(opt_h, dec_h, opt_mask)
+                return F.softmax(logits, dim=-1)[0].cpu().tolist()
+
+            rows.append(self.benchmark(f"6_comboB_equiv_pause_{max_steps}s_len{max_len}", _predict))
+
+        del merged_backbone, backbone
+        gc.collect()
+        torch.cuda.empty_cache()
+        return rows
 
     def summary(self):
         import pandas as pd
