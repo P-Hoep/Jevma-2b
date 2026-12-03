@@ -1,8 +1,32 @@
-<p align="center">
-  <img src="docs/assets/jevma_logo.png" alt="Jevma Logo" width="320" />
-</p>
+<div align="center">
 
-# Jevma-4-E2B-it (`p-hoep/jevma-4-E2B-it`)
+<img src="docs/assets/jevma_logo.png" alt="Jevma" width="280" />
+
+<h1>Jevma-4-E2B-it — Calibrated Single-Pass Decision Model | Gemma 4 E2B</h1>
+
+<h3>System 1 decisions for AI agents: calibrated probabilities over 2–10 options in one forward pass (~18 ms on RTX 5090)</h3>
+
+<a href="https://huggingface.co/p-hoep/jevma-4-E2B-it-L25"><img src="https://img.shields.io/badge/Hugging%20Face-p--hoep%2Fjevma--4--E2B--it--L25-FFD21E?logo=huggingface&logoColor=white" alt="Hugging Face"></a>
+<a href="https://github.com/P-Hoep/Jevmma-2b"><img src="https://img.shields.io/badge/GitHub-P--Hoep%2FJevmma--2b-181717?logo=github" alt="GitHub"></a>
+<a href="https://jevma-playground.pages.dev"><img src="https://img.shields.io/badge/Live%20Demo-WebGPU%20in%20browser-2A78D6" alt="Live demo"></a>
+
+<br/>
+
+<img src="https://img.shields.io/badge/JevBench%20Original-80.56%25-7B2FE0" alt="JevBench original">
+<img src="https://img.shields.io/badge/JevBench%20Hard-44.14%25-3178C6" alt="JevBench hard">
+<img src="https://img.shields.io/badge/JevBench%20Easy-100%25-2EA44F" alt="JevBench easy">
+<img src="https://img.shields.io/badge/License-Apache%202.0-4C9A2A" alt="License">
+
+<br/><br/>
+
+<a href="#official-jevbench-highlights">Benchmarks</a> •
+<a href="#documentation">Documentation</a> •
+<a href="#quickstart-local--colab--vastai">Quickstart</a> •
+<a href="#license--attribution">License</a>
+
+</div>
+
+**Model repo:** `p-hoep/jevma-4-E2B-it`
 
 A lightweight, single-pass calibrated **Jev (System 1) probabilistic decision model** built by modifying [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) with a 2-layer `float32` MLP `DecisionHead` and dynamic logit masking (2–10 choices).
 

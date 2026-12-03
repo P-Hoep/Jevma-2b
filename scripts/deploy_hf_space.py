@@ -62,7 +62,7 @@ def main() -> None:
         repo_type="space",
         commit_message="Deploy Jevma WebGPU playground (p-hoep/jevma-4-E2B-it-L25-ONNX-Q4)",
         # Drop stale hashed bundles and the template style.css; files being uploaded are kept.
-        delete_patterns=["assets/*", "style.css"],
+        delete_patterns=["assets/*", "style.css", "favicon.svg"],
     )
     print(f"Published Space: https://huggingface.co/spaces/{args.space_id}")
 

@@ -3,9 +3,20 @@ import * as ort from 'onnxruntime-web/webgpu';
 // Hide ORT's routine "some nodes assigned to CPU" warnings (shape ops are intentionally on CPU).
 ort.env.logLevel = 'error';
 
+// ORT's WebGPU wasm (~27 MiB) exceeds Cloudflare Pages' 25 MiB file limit, so production builds load it from
+// jsDelivr at the exact installed version (the files are stripped from dist/ in vite.config.ts).
+if (!import.meta.env.DEV) ort.env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/`;
 
-export const TOKENIZER_REPO = 'p-hoep/jevma-4-E2B-it-L25';
-const CACHE_NAME = 'jevma-model-v1';
+
+export const MODEL_URL_KEY = 'jevma.modelUrl.v2';
+export const DEFAULT_MODEL_URL: string = import.meta.env.VITE_MODEL_BASE_URL ?? (import.meta.env.DEV ? '/model' : '');
+/** The model source the user picked in the playground settings, else the build default. */
+export const currentModelUrl = () => localStorage.getItem(MODEL_URL_KEY) || DEFAULT_MODEL_URL;
+
+export const TOKENIZER_REPO = 'p-hoep/jevma-4-E2B-it-L25-ONNX-Q4';
+// Bump when the weights at the model URL are replaced (see DEPLOY.md); older caches are deleted on load.
+const CACHE_NAME = 'jevma-model-v3';
+const STALE_CACHES = ['jevma-model-v1', 'jevma-model-v2'];
 const KEYS = 'ABCDEFGHIJ';
 
 export type Backend = 'WebGPU' | 'WASM';
@@ -89,6 +100,7 @@ async function fetchBytes(
   onProgress: (loaded: number, total: number, cached: boolean) => void,
   signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  if ('caches' in self) for (const name of STALE_CACHES) await caches.delete(name).catch(() => {});
   const cache = 'caches' in self ? await caches.open(CACHE_NAME).catch(() => null) : null;
   let res = cache ? await cache.match(url) : undefined;
   const cached = !!res;
@@ -149,13 +161,29 @@ export class DecisionEngine {
   private runs = 0;
   backend: Backend | null = null;
   loadedFrom: string | null = null;
+  // One model, many callers (playground tab, game tab): share a single in-flight load and run one inference at a time.
+  private loading: { url: string; promise: Promise<void> } | null = null;
+  private progressListener: (p: LoadProgress) => void = () => {};
+  private queue: Promise<unknown> = Promise.resolve();
 
   get ready() {
     return !!this.session && !!this.tokenizer;
   }
 
-  async load(baseUrl: string, onProgress: (p: LoadProgress) => void, preferGpu = true) {
-    if (this.ready && this.loadedFrom === baseUrl) return;
+  /** Load (or reuse) the model. A second caller for the same URL joins the in-flight load and takes over its progress. */
+  load(baseUrl: string, onProgress: (p: LoadProgress) => void, preferGpu = true): Promise<void> {
+    this.progressListener = onProgress;
+    if (this.ready && this.loadedFrom === baseUrl) return Promise.resolve();
+    if (this.loading?.url === baseUrl) return this.loading.promise;
+    const promise = this.loadNow(baseUrl, (p) => this.progressListener(p), preferGpu).finally(() => {
+      if (this.loading?.promise === promise) this.loading = null;
+    });
+    this.loading = { url: baseUrl, promise };
+    return promise;
+  }
+
+  private async loadNow(baseUrl: string, onProgress: (p: LoadProgress) => void, preferGpu: boolean) {
+    await this.queue.catch(() => {});
     await this.dispose();
 
     onProgress({ phase: 'tokenizer', loaded: 0, total: 1 });
@@ -197,7 +225,14 @@ export class DecisionEngine {
     onProgress({ phase: 'session', loaded: 1, total: 1 });
   }
 
-  async decide({ context, choices, question, keyStyle = 'alpha' }: DecideInput): Promise<DecisionResult> {
+  /** Inferences are serialized: concurrent callers wait their turn instead of sharing the GPU. */
+  decide(input: DecideInput): Promise<DecisionResult> {
+    const next = this.queue.catch(() => {}).then(() => this.decideNow(input));
+    this.queue = next;
+    return next;
+  }
+
+  private async decideNow({ context, choices, question, keyStyle = 'alpha' }: DecideInput): Promise<DecisionResult> {
     if (!this.session || !this.tokenizer || !this.backend) throw new Error('Model not loaded');
     if (choices.length < 2 || choices.length > 10) {
       throw new Error(`Provide between 2 and 10 options (currently ${choices.length}).`);

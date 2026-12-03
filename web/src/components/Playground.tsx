@@ -4,6 +4,8 @@ import {
   entropyBits,
   hasWebGPU,
   clearModelCache,
+  currentModelUrl,
+  MODEL_URL_KEY,
   noulQuestion,
   KEY_STYLES,
   type DecisionResult,
@@ -13,8 +15,6 @@ import {
 import { PRESETS, isCorrect, type Kind, type Preset } from '../presets';
 import { runEval } from '../eval';
 
-const URL_KEY = 'jevma.modelUrl';
-const DEFAULT_MODEL_URL: string = import.meta.env.VITE_MODEL_BASE_URL ?? (import.meta.env.DEV ? '/model' : '');
 const NOUL = ['false', 'true'];
 
 const KIND_META: Record<Kind, { label: string; hint: string }> = {
@@ -80,7 +80,7 @@ function systemOneRequest(run: Run) {
 }
 
 export default function Playground() {
-  const [modelUrl, setModelUrl] = useState(() => localStorage.getItem(URL_KEY) || DEFAULT_MODEL_URL);
+  const [modelUrl, setModelUrl] = useState(() => currentModelUrl());
   const [status, setStatus] = useState<Status>('idle');
   const [progress, setProgress] = useState<LoadProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,7 +93,7 @@ export default function Playground() {
   const [criteria, setCriteria] = useState<{ false: string; true: string }>({ false: '', true: '' });
   const [scaleMax, setScaleMax] = useState(5);
   const [keyStyle, setKeyStyle] = useState<KeyStyle>('alpha');
-  const [filter, setFilter] = useState<Kind | 'all'>('all');
+  const [filter, setFilter] = useState<Kind>('choice');
   const [run, setRun] = useState<Run | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [autoRun, setAutoRun] = useState(true);
@@ -255,7 +255,7 @@ export default function Playground() {
   const saveUrl = (url: string) => {
     const v = url.trim();
     setModelUrl(v);
-    localStorage.setItem(URL_KEY, v);
+    localStorage.setItem(MODEL_URL_KEY, v);
   };
 
   const statusPill = (() => {
@@ -266,14 +266,14 @@ export default function Playground() {
     return { cls: hasWebGPU() ? 'idle' : 'warn', text: hasWebGPU() ? 'WebGPU available' : 'No WebGPU · CPU fallback' };
   })();
 
-  const visiblePresets = PRESETS.filter((p) => filter === 'all' || p.kind === filter);
+  const visiblePresets = PRESETS.filter((p) => p.kind === filter);
 
   return (
     <div className="pg" ref={rootRef}>
       <div className="pg-head">
         <div className="pg-model">
-          <span className="mono">p-hoep/jevma-4-E2B-it-L25</span>
-          <span className="pg-model-meta">ONNX Q4 · 1.86 GB</span>
+          <span className="mono">p-hoep/jevma-4-E2B-it-L25-ONNX-Q4</span>
+          <span className="pg-model-meta">ONNX Q4 · 2.07 GB</span>
         </div>
         <div className="pg-head-right">
           <span className={`status ${statusPill.cls}`}>
@@ -303,9 +303,9 @@ export default function Playground() {
         <aside className="pg-side">
           <div className="eyebrow">Scenarios</div>
           <div className="filter" role="tablist" aria-label="Filter scenarios">
-            {(['all', 'choice', 'noul', 'score'] as const).map((f) => (
+            {(['choice', 'noul', 'score'] as const).map((f) => (
               <button key={f} role="tab" aria-selected={filter === f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>
-                {f === 'all' ? 'All' : KIND_META[f].label}
+                {KIND_META[f].label}
               </button>
             ))}
           </div>
@@ -524,14 +524,14 @@ function EmptyState() {
       </div>
       <h3>Run a decision on your GPU</h3>
       <p className="muted small">
-        Choose a scenario, or pick a task type and write your own. The 1.86 GB model downloads once from Hugging Face, is
+        Choose a scenario, or pick a task type and write your own. The 2.07 GB model downloads once from Hugging Face, is
         cached in your browser, and executes locally via WebGPU.
       </p>
     </div>
   );
 }
 
-function LoadingState({ progress }: { progress: LoadProgress | null }) {
+export function LoadingState({ progress }: { progress: LoadProgress | null }) {
   const p = Math.round(progressFraction(progress) * 100);
   return (
     <div className="empty">

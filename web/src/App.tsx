@@ -1,4 +1,4 @@
-import Playground from './components/Playground';
+import DemoTabs from './components/DemoTabs';
 import GroupedBars from './components/GroupedBars';
 import { HEADLINE_STATS, JEVBENCH, LINKS, PIPELINE, SERIES, TRAINING, VARIANTS, VS_BASE, hfRepo } from './data';
 
@@ -35,9 +35,7 @@ export default function App() {
       <header className="nav">
         <div className="container nav-inner">
           <a href="#top" className="brand">
-            <span className="logo">
-              <span />
-            </span>
+            <img className="logo" src="/jevma-mark.png" alt="" />
             Jevma
           </a>
           <nav className="nav-links">
@@ -128,7 +126,7 @@ export default function App() {
                 <h2>Runs entirely in your browser</h2>
               </div>
               <p>
-                The L25 variant, exported to 4-bit ONNX (1.86 GB), executes on your GPU via WebGPU. No server, no API key:
+                The L25 variant, exported to 4-bit ONNX (2.07 GB), executes on your GPU via WebGPU. No server, no API key:
                 nothing leaves your machine. Weights stream from{' '}
                 <a href={LINKS.hfOnnx} {...ext}>
                   Hugging Face
@@ -137,7 +135,7 @@ export default function App() {
                 options), <strong>noul</strong> (P(true) for a yes/no statement) and <strong>score</strong> (an ordinal rating).
               </p>
             </div>
-            <Playground />
+            <DemoTabs />
             <p className="footnote">
               Needs a WebGPU browser (Chrome, Edge, Safari 26+) and ~2 GB free memory; falls back to CPU (WASM) without it.
               The browser build is 4-bit quantized: its distributions are noticeably flatter and its accuracy is lower than the
@@ -365,9 +363,7 @@ export default function App() {
         <div className="container footer-inner">
           <div>
             <a href="#top" className="brand sm">
-              <span className="logo">
-                <span />
-              </span>
+              <img className="logo" src="/jevma-mark.png" alt="" />
               Jevma
             </a>
             <p className="faint small">

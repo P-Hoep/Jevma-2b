@@ -1,0 +1,61 @@
+/* Hugging Face Space skin: HF's type, grays and 8px radii, layered over styles.css tokens. */
+:root {
+  --sans: 'Source Sans 3', 'Source Sans Pro', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ink: #111827;
+  --ink-2: #1f2937;
+  --ink-3: #374151;
+  --muted: #4b5563;
+  --dim: #6b7280;
+  --faint: #9ca3af;
+  --line: #e5e7eb;
+  --line-2: #f3f4f6;
+  --well: #f9fafb;
+  --bg-alt: #f9fafb;
+  --radius: 8px;
+  --shadow: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-lg: 0 4px 16px rgba(17, 24, 39, 0.08);
+}
+html { scroll-padding-top: 0; }
+body { font-size: 15px; font-feature-settings: normal; }
+
+.sp { max-width: 1200px; margin: 0 auto; padding: 20px 20px 40px; }
+.sp .pg { border-radius: 10px; }
+
+.sp-head { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
+.sp-title h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; }
+.sp-title h1 { display: flex; align-items: center; gap: 10px; }
+.sp-logo { height: 30px; width: auto; }
+.sp-title p { margin: 4px 0 0; color: var(--muted); max-width: 720px; }
+.sp-links { display: flex; gap: 8px; flex: none; }
+.sp-repo, .sp-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--line); border-radius: 8px; font-size: 13.5px; font-weight: 600; text-decoration: none;
+  color: var(--ink-2); background: linear-gradient(to bottom, #fff, #f3f4f6);
+}
+.sp-repo span { font-family: var(--mono); font-weight: 500; font-size: 12.5px; }
+.sp-repo:hover, .sp-btn:hover { background: #f3f4f6; }
+
+.sp-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 18px; }
+.sp-tag { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; font-size: 12.5px; color: var(--ink-3); background: var(--well); }
+
+.sp-note { font-size: 13px; color: var(--dim); margin: 10px 2px 0; }
+
+.sp-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 24px; }
+.sp-card { border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; background: #fff; }
+.sp-card h2 { font-size: 16px; font-weight: 700; letter-spacing: 0; margin-bottom: 8px; }
+.sp-card p { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+.sp-card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+.sp-card li { margin: 2px 0; }
+.sp-card li strong { color: var(--ink-2); font-family: var(--mono); font-size: 13px; font-weight: 500; }
+.sp-sub { font-weight: 400; color: var(--dim); font-size: 13px; margin-left: 6px; }
+.sp-small { font-size: 13px !important; }
+
+.sp-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sp-table th { text-align: left; font-weight: 600; color: var(--dim); font-size: 12.5px; padding: 6px 8px; border-bottom: 1px solid var(--line); background: var(--well); }
+.sp-table td { padding: 7px 8px; border-bottom: 1px solid var(--line-2); }
+
+@media (max-width: 860px) {
+  .sp-head { flex-direction: column; gap: 12px; }
+  .sp-cards { grid-template-columns: 1fr; }
+}

@@ -32,4 +32,5 @@ and caches them in Cache Storage so repeat visits skip the download. The tokeniz
 npm run deploy   # model URL comes from .env
 ```
 
-Deploys `dist/` to the `jevma-playground` Cloudflare Pages project.
+Deploys `dist/` to the `jevma-playground` Cloudflare Pages project. The Hugging Face Space is a second build
+(`npm run deploy:space`); see [DEPLOY.md](DEPLOY.md) for which changes need which site redeployed.

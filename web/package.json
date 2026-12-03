@@ -7,11 +7,14 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "deploy": "npm run build && wrangler pages deploy dist --project-name jevma-playground"
+    "deploy": "npm run build && wrangler pages deploy dist --project-name jevma-playground",
+    "build:space": "tsc --noEmit && vite build --mode space --outDir dist-space",
+    "deploy:space": "npm run build:space && python3 ../scripts/deploy_hf_space.py",
+    "deploy:all": "npm run deploy && npm run deploy:space"
   },
   "dependencies": {
     "@huggingface/transformers": "^3.5.1",
-    "onnxruntime-web": "1.21.0",
+    "onnxruntime-web": "1.31.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

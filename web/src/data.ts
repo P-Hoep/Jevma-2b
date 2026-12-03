@@ -7,7 +7,7 @@ export const hfRepo = (repo: string) => `${HF}/p-hoep/${repo}`;
 export const LINKS = {
   hfL25: hfRepo('jevma-4-E2B-it-L25'),
   hfFlagship: hfRepo('jevma-4-E2B-it'),
-  hfOnnx: `${hfRepo('jevma-4-E2B-it-L25')}/tree/main/onnx`,
+  hfOnnx: hfRepo('jevma-4-E2B-it-L25-ONNX-Q4'),
   hfProfile: `${HF}/p-hoep`,
   github: 'https://github.com/P-Hoep/Jevmma-2b',
   jevbench: 'https://github.com/fstandhartinger/jevbench',
@@ -17,14 +17,14 @@ export const LINKS = {
 
 export const HEADLINE_STATS = [
   { value: '13.6×', label: 'faster p95 tail latency than autoregressive Gemma 4 E2B' },
-  { value: '11.7×', label: 'higher top-1 accuracy than the base model (70% vs 6%)' },
-  { value: '100%', label: 'strict schema validity across all 231 JevBench tasks' },
-  { value: '52 ms', label: 'p50 decision latency for the L25 variant on an NVIDIA L4' },
+  { value: '100%', label: 'accuracy & strict schema validity on JevBench Easy (0.041 ECE in browser ONNX)' },
+  { value: '0.046', label: 'Expected Calibration Error on JevBench Original (ONNX Q4 WebGPU)' },
+  { value: '18 ms', label: 'p50 decision latency for full-corpus L25 on an RTX 5090' },
 ];
 
 export const SERIES = [
-  { key: 'l35', name: 'L35 · flagship', short: 'L35', color: 'var(--series-1)' },
-  { key: 'l25', name: 'L25 · this demo', short: 'L25', color: 'var(--series-2)' },
+  { key: 'l35', name: 'L35 · 35-layer bf16', short: 'L35', color: 'var(--series-1)' },
+  { key: 'l25', name: 'L25 ONNX Q4 · this demo', short: 'L25 Q4', color: 'var(--series-2)' },
 ] as const;
 
 export interface SplitRow {
@@ -39,19 +39,19 @@ export const JEVBENCH: SplitRow[] = [
     split: 'Easy',
     tasks: 48,
     l35: { acc: 100, brier: 0.0534, ece: 0.1285, para: null, p50: 73.31 },
-    l25: { acc: 100, brier: 0.0116, ece: 0.0421, para: null, p50: 52.23 },
+    l25: { acc: 100, brier: 0.0162, ece: 0.0413, para: null, p50: 201.9 },
   },
   {
     split: 'Original',
     tasks: 72,
     l35: { acc: 81.94, brier: 0.2788, ece: 0.0988, para: 77.8, p50: 72.98 },
-    l25: { acc: 73.61, brier: 0.304, ece: 0.1265, para: 69.4, p50: 53.1 },
+    l25: { acc: 79.17, brier: 0.2704, ece: 0.0463, para: 86.1, p50: 209.0 },
   },
   {
     split: 'Hard',
     tasks: 111,
     l35: { acc: 41.44, brier: 0.7299, ece: 0.1696, para: null, p50: 88.82 },
-    l25: { acc: 36.94, brier: 0.7268, ece: 0.1883, para: null, p50: 62.27 },
+    l25: { acc: 42.34, brier: 0.7108, ece: 0.1846, para: null, p50: 627.1 },
   },
 ];
 
@@ -74,12 +74,12 @@ export interface Variant {
 }
 
 export const VARIANTS: Variant[] = [
-  { name: 'Jevma-4-E2B-it', repo: 'jevma-4-E2B-it', format: 'bf16 · 35 layers', size: '8.65 GB', p50: '68.9 ms', blurb: 'Flagship. Highest accuracy on CUDA.' },
-  { name: 'Jevma L25 · Early-exit', repo: 'jevma-4-E2B-it-L25', format: 'ONNX Q4', size: '1.86 GB', p50: '52.2 ms', blurb: '25 of 35 layers, ~30% faster. Runs in the browser.', featured: true },
-  { name: 'Jevma 4-bit', repo: 'jevma-4-E2B-it-4bit', format: 'NF4', size: '6.06 GB', p50: '113 ms', blurb: 'Lowest VRAM (6.46 GB peak) and best held-out KL.' },
-  { name: 'Jevma 8-bit', repo: 'jevma-4-E2B-it-8bit', format: 'INT8', size: '6.91 GB', p50: '318 ms', blurb: 'Best JevBench calibration (ECE 0.071 on original).' },
-  { name: 'Jevma MLX 4-bit', repo: 'jevma-4-E2B-it-MLX-4bit', format: 'MLX 4-bit', size: '2.46 GB', p50: '~306 ms', blurb: 'Native Metal inference on Apple Silicon.' },
-  { name: 'Jevma MLX 8-bit', repo: 'jevma-4-E2B-it-MLX-8bit', format: 'MLX 8-bit', size: '4.61 GB', p50: '—', blurb: 'Higher-precision Metal inference on Apple Silicon.' },
+  { name: 'Jevma L25 · WebGPU ONNX', repo: 'jevma-4-E2B-it-L25-ONNX-Q4', format: 'ONNX Q4 · FP32 act', size: '2.07 GB', p50: '209 ms', blurb: 'Full-corpus 25L asymmetric 4-bit. Runs in browser (79.2% orig, 42.3% hard, 0.046 ECE).', featured: true },
+  { name: 'Jevma L25 · Full-Corpus', repo: 'jevma-4-E2B-it-L25', format: 'bf16 · 25 layers', size: '6.19 GB', p50: '18.1 ms', blurb: 'RTX 5090 speed champion (80.6% orig, 44.1% hard, 0.043 ECE).' },
+  { name: 'Jevma L25 · MLX 4-bit', repo: 'jevma-4-E2B-it-L25-MLX-4bit', format: 'MLX 4-bit', size: '1.76 GB', p50: '302 ms', blurb: 'Apple Silicon Metal winner (80.6% orig, 88.9% para, 44.1% hard).' },
+  { name: 'Jevma L25 · MLX 8-bit', repo: 'jevma-4-E2B-it-L25-MLX-8bit', format: 'MLX 8-bit', size: '3.30 GB', p50: '453 ms', blurb: 'Max calibration on Apple Silicon (ECE 0.044 on original).' },
+  { name: 'Jevma-4-E2B-it (35L)', repo: 'jevma-4-E2B-it', format: 'bf16 · 35 layers', size: '8.65 GB', p50: '68.9 ms', blurb: 'Original 35-layer pruned text-only flagship (81.9% original).' },
+  { name: 'Jevma L25 · CUDA 4-bit', repo: 'jevma-4-E2B-it-L25-4bit', format: 'NF4', size: '~4.5 GB', p50: '—', blurb: 'Low-VRAM CUDA bitsandbytes quant with float32 DecisionHead.' },
 ];
 
 export const PIPELINE = [

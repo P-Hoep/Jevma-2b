@@ -25,7 +25,7 @@ const NOUL = ['false', 'true'];
 /**
  * Demo scenarios, written in the style of SargeDev/jev-distill-corpus-v3 (state + question + short options).
  * Every one is answered correctly by the in-browser 4-bit WebGPU build (top answer clear of the runner-up by
- * at least 3 points); run `await __jevmmaEval()` in the dev console to re-check them after a model change.
+ * at least 3 points; re-checked against p-hoep/jevma-4-E2B-it-L25-ONNX-Q4 on 2026-12-03); run `await __jevmmaEval()` in the dev console to re-check them after a model change.
  */
 export const PRESETS: Preset[] = [
   // ---------------- choice ----------------
@@ -65,6 +65,50 @@ export const PRESETS: Preset[] = [
     note: 'up (right hits the wall, food is above)',
   },
 
+  {
+    id: "fraud-card",
+    kind: "choice",
+    label: "Fraud Desk",
+    blurb: "Card used in two countries",
+    context: "A credit card was used in Lisbon and, 4 minutes later, in Singapore; additionally the second purchase is a $2,400 gift card. Context: the cardholder has no travel notice. Reported by the risk engine.",
+    question: "Best next action for this scenario.",
+    choices: ["block_card_and_notify_customer", "approve_transaction", "raise_credit_limit", "ignore_alert"],
+    expected: 0,
+    note: "block_card_and_notify_customer",
+  },
+  {
+    id: "deploy-canary",
+    kind: "choice",
+    label: "Release Gate",
+    blurb: "Canary error spike",
+    context: "The canary release shows a 9x increase in HTTP 5xx errors compared with the stable fleet; additionally p99 latency doubled. Context: 5% of traffic, during business hours. Reported by the deploy pipeline.",
+    question: "Best next action for this scenario.",
+    choices: ["roll_back_canary", "promote_to_100_percent", "disable_monitoring", "wait_one_week"],
+    expected: 0,
+    note: "roll_back_canary",
+  },
+  {
+    id: "phishing",
+    kind: "choice",
+    label: "Inbox Triage",
+    blurb: "Fake password reset",
+    context: "An email claims to be from IT and asks the user to confirm their password at a link to micros0ft-support.co; additionally it threatens account deletion within 1 hour. Context: corporate mailbox. Reported by the employee.",
+    question: "Best next action for this scenario.",
+    choices: ["report_as_phishing", "enter_password", "forward_to_all_staff", "reply_with_details"],
+    expected: 0,
+    note: "report_as_phishing",
+  },
+  {
+    id: "support-route",
+    kind: "choice",
+    label: "Ticket Routing",
+    blurb: "Double charge",
+    context: "A customer writes that they were charged twice for the same monthly subscription and attaches both bank statements. Context: paid plan, first contact. Reported by the help desk.",
+    question: "Which team should handle this ticket?",
+    choices: ["billing", "engineering", "sales", "legal"],
+    expected: 0,
+    note: "billing",
+  },
   // ---------------- noul (binary P(true)) ----------------
   {
     id: 'noul-validation',
@@ -126,6 +170,39 @@ export const PRESETS: Preset[] = [
     note: 'false',
   },
 
+  {
+    id: "noul-backup",
+    kind: "noul",
+    label: "Backup Check",
+    blurb: "Restore test failed",
+    context: "The nightly backup job reports success, but the last three restore tests failed with checksum errors; additionally the backup files are 0 bytes. Context: production database. Reported by the SRE team.",
+    question: "Is this scenario one where: the backups are reliable?",
+    choices: NOUL,
+    expected: false,
+    note: "false",
+  },
+  {
+    id: "noul-spam",
+    kind: "noul",
+    label: "Spam Filter",
+    blurb: "Lottery win email",
+    context: "An email from an unknown sender says the recipient won a $5,000,000 lottery they never entered and asks for a $200 processing fee via gift cards.",
+    question: "Is this scenario one where: the message is a scam?",
+    choices: NOUL,
+    expected: true,
+    note: "true",
+  },
+  {
+    id: "noul-eligible",
+    kind: "noul",
+    label: "Loan Eligibility",
+    blurb: "Meets both criteria",
+    context: "Policy: applicants are eligible if their credit score is at least 700 AND their debt-to-income ratio is below 35%. The applicant has a credit score of 760 and a debt-to-income ratio of 22%.",
+    question: "Is the applicant eligible?",
+    choices: NOUL,
+    expected: true,
+    note: "true (both conditions met)",
+  },
   // ---------------- score (0–5 rubric) ----------------
   {
     id: 'score-impact-high',
@@ -152,18 +229,6 @@ export const PRESETS: Preset[] = [
     note: '4–5',
   },
   {
-    id: 'score-reliability',
-    kind: 'score',
-    label: 'Claim Reliability',
-    blurb: 'Retracted source',
-    context:
-      'A statistic in the draft cites a paper that was retracted for fabricated data; additionally contradicts two independent datasets. Context: in the audited section. Reported by the review queue.',
-    question: 'Rate claim reliability for this scenario on a 0-5 scale.',
-    choices: SCALE_0_5,
-    expected: [0, 1],
-    note: '0–1',
-  },
-  {
     id: 'score-impact-low',
     kind: 'score',
     label: 'Minor Ticket Severity',
@@ -173,6 +238,39 @@ export const PRESETS: Preset[] = [
     choices: SCALE_0_5,
     expected: [0, 2],
     note: '0–2',
+  },
+  {
+    id: "score-security",
+    kind: "score",
+    label: "Vuln Severity",
+    blurb: "Unauthenticated RCE",
+    context: "A scanner finds an unauthenticated remote code execution flaw in the public API gateway; additionally a working exploit is published online. Context: internet-facing, handles payment data. Reported by the security team.",
+    question: "Rate security severity for this scenario on a 0-5 scale.",
+    choices: SCALE_0_5,
+    expected: [4, 5],
+    note: "4–5",
+  },
+  {
+    id: "score-churn",
+    kind: "score",
+    label: "Churn Risk",
+    blurb: "Cancellation threat",
+    context: "An enterprise customer has opened 6 unresolved tickets this month; additionally their admin wrote that they are evaluating competitors and usage dropped 70%. Context: renewal in 3 weeks. Reported by the account manager.",
+    question: "Rate churn risk for this scenario on a 0-5 scale.",
+    choices: SCALE_0_5,
+    expected: [4, 5],
+    note: "4–5",
+  },
+  {
+    id: "score-typo",
+    kind: "score",
+    label: "Bug Severity",
+    blurb: "Footer typo",
+    context: "A typo appears in the footer of the About page ('Copyrihgt'). Context: no functional impact, during normal operations. Reported by a visitor.",
+    question: "Rate bug severity for this scenario on a 0-5 scale.",
+    choices: SCALE_0_5,
+    expected: [0, 1],
+    note: "0–1",
   },
 ];
 

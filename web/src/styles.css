@@ -99,10 +99,8 @@ kbd { font-family: var(--mono); font-size: 12px; font-weight: 400; opacity: 0.6;
 .nav-inner { height: 64px; display: flex; align-items: center; gap: 32px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 18px; text-decoration: none; letter-spacing: -0.01em; }
 .brand.sm { font-size: 15px; }
-.logo { width: 28px; height: 28px; border-radius: 8px; background: var(--ink); display: grid; place-items: center; }
-.logo span { width: 12px; height: 12px; border-radius: 3px; background: linear-gradient(135deg, var(--hf-yellow), var(--hf-orange)); }
-.brand.sm .logo { width: 22px; height: 22px; border-radius: 6px; }
-.brand.sm .logo span { width: 9px; height: 9px; }
+.logo { height: 30px; width: auto; display: block; }
+.brand.sm .logo { height: 24px; }
 .nav-links { display: flex; gap: 28px; margin-left: auto; }
 .nav-links a { font-size: 14px; font-weight: 500; color: var(--muted); text-decoration: none; }
 .nav-links a:hover { color: var(--ink); }
@@ -438,3 +436,48 @@ td.muted { color: var(--dim); }
 .score-ev-line span { position: absolute; top: -4px; left: 4px; font-size: 10.5px; color: var(--dim); white-space: nowrap; background: #fff; padding: 0 2px; }
 .score-track { flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; min-height: 0; }
 .score-track .score-bar { flex: none; }
+
+/* ---------- Demo tabs + Block Escape game ---------- */
+.big-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 6px; margin-bottom: 16px; background: #f1f1f3; border-radius: 14px; }
+.big-tabs button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 18px; border: 0; border-radius: 10px; background: transparent; text-align: left; color: var(--muted); transition: background 0.12s, color 0.12s; }
+.big-tabs button:hover { color: var(--ink); }
+.big-tabs button.on { background: #fff; color: var(--ink); box-shadow: var(--shadow-sm); }
+.big-tab-title { font-size: 16px; font-weight: 600; }
+.big-tab-sub { font-size: 12.5px; color: var(--dim); }
+
+.game-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); min-height: 560px; }
+.game-board-col { padding: 20px 24px 24px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.board { display: grid; gap: 4px; padding: 8px; background: #f1f1f3; border-radius: 12px; width: 100%; max-width: 440px; align-self: center; aspect-ratio: 1; }
+/* Fixed-size cells: tracks are minmax(0, 1fr) and contents are absolutely positioned, so nothing resizes the grid. */
+.cell { position: relative; border-radius: 6px; background: #fff; min-width: 0; min-height: 0; }
+.cell.wall { background: #3f3f46; }
+.cell.block { background: #f5c400; box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.15); }
+.cell.exit { background: var(--green-soft); outline: 2px dashed var(--green-ink); outline-offset: -4px; }
+.exit-mark { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: var(--green-ink); }
+.player { position: absolute; inset: 16%; line-height: 1; border-radius: 50%; background: var(--blue); color: #fff; display: grid; place-items: center; font-size: 15px; font-weight: 700; box-shadow: 0 2px 6px rgba(42, 120, 214, 0.35); }
+.player.won { background: var(--green-ink); box-shadow: 0 0 0 6px var(--green-soft); }
+.game-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.game-stat { background: var(--well); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 10px; }
+.game-stat-value { font-size: 17px; font-weight: 600; color: var(--ink); }
+.game-stat-label { font-size: 11.5px; color: var(--dim); }
+.game .verdict { margin-top: 0; }
+.game-controls { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.game-controls-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.game-controls .toggle { padding: 6px 2px 0; }
+.game-log-head { margin-top: 24px; }
+.game-log { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow-y: auto; border: 1px solid var(--line-2); border-radius: 10px; }
+.game-log li { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; padding: 6px 12px; font-size: 13px; border-bottom: 1px solid var(--line-2); }
+.game-log li:last-child { border-bottom: 0; }
+.game-log-move { color: var(--ink-2); }
+@media (max-width: 860px) {
+  .game-grid { grid-template-columns: minmax(0, 1fr); }
+  .game-board-col { border-right: 0; border-bottom: 1px solid var(--line); }
+  .big-tab-sub { display: none; }
+}
+
+.game-move-meta { display: flex; align-items: center; gap: 10px; }
+/* Fixed-size prompt panel: same height whatever the prompt length, so redraws never shift the layout. */
+.game-prompt { margin: 0 0 18px; display: flex; flex-direction: column; gap: 8px; }
+.game-prompt-head { align-items: center; min-height: 36px; }
+.game-prompt .code { margin: 0; height: 300px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; scrollbar-gutter: stable; }
+.game-tally { margin-left: auto; font-size: 12px; color: var(--ink-2); }
