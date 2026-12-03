@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jevma-4-E2B-it-L25 — In-Browser WebGPU Decision Playground</title>
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.21.0/dist/ort.webgpu.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface-2: #21262d;
+      --border: #30363d;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --green: #3fb950;
+      --yellow: #d29922;
+      --red: #f85149;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 3rem;
+      line-height: 1.45;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 1.25rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.75rem;
+    }
+    h1 { font-size: 1.45rem; margin: 0; }
+    .badge {
+      font-size: 0.78rem;
+      padding: 0.2rem 0.55rem;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.ok { color: var(--green); border-color: #238636; }
+    .badge.warn { color: var(--yellow); border-color: #9e6a03; }
+    .section-title {
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 1rem 0 0.5rem;
+    }
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      margin-bottom: 1rem;
+    }
+    .preset-btn {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.4rem 0.7rem;
+      font-size: 0.84rem;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .preset-btn:hover { border-color: var(--accent); background: var(--surface-2); }
+    .preset-btn.active { border-color: var(--accent); background: #1f3354; color: #fff; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+      margin-bottom: 1rem;
+    }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+    }
+    textarea {
+      width: 100%;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.65rem;
+      font-family: inherit;
+      font-size: 0.94rem;
+      margin-bottom: 0.85rem;
+      resize: vertical;
+    }
+    textarea:focus { outline: none; border-color: var(--accent); }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .run-btn {
+      background: #238636;
+      color: #fff;
+      border: 1px solid #2ea043;
+      border-radius: 6px;
+      padding: 0.55rem 1.2rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .run-btn:hover { background: #2ea043; }
+    .run-btn:disabled { opacity: 0.55; cursor: wait; }
+    .toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.84rem;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+    .status-line {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-left: auto;
+    }
+    .results-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.75rem;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .bar-row {
+      margin-bottom: 0.65rem;
+    }
+    .bar-label {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.75rem;
+      font-size: 0.9rem;
+      margin-bottom: 0.22rem;
+    }
+    .bar-label.top { color: var(--green); font-weight: 600; }
+    .bar-track {
+      height: 10px;
+      background: var(--bg);
+      border-radius: 5px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .bar-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 4px;
+      transition: width 0.25s ease;
+    }
+    .bar-fill.top { background: var(--green); }
+    .error-box {
+      color: var(--red);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.85rem;
+      white-space: pre-wrap;
+    }
+    .expected-note {
+      font-size: 0.82rem;
+      color: var(--muted);
+      margin-top: 0.5rem;
+      border-top: 1px dashed var(--border);
+      padding-top: 0.5rem;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Jevma-4-E2B-it-L25 &mdash; Browser WebGPU Playground</h1>
+    <span id="backendBadge" class="badge">Model not loaded</span>
+  </header>
+
+  <div class="section-title">Presets</div>
+  <div id="presetBar" class="presets"></div>
+
+  <div class="card">
+    <label for="ctx">Context</label>
+    <textarea id="ctx" rows="3"></textarea>
+
+    <label for="choices">Choices (one per line, 2 to 10)</label>
+    <textarea id="choices" rows="5"></textarea>
+
+    <div class="controls">
+      <button id="runBtn" class="run-btn">Run Single-Pass Decision</button>
+      <label class="toggle">
+        <input type="checkbox" id="autoRun" checked />
+        Auto-run when switching presets (after model loads)
+      </label>
+      <span id="statusLine" class="status-line">Ready</span>
+    </div>
+  </div>
+
+  <div class="card" id="resultsCard">
+    <div class="results-header">
+      <span id="resultsMeta">Click "Run Single-Pass Decision" to load the 1.77 GB WebGPU Q4 model.</span>
+      <span id="tokenCount"></span>
+    </div>
+    <div id="bars"></div>
+    <div id="expectedNote" class="expected-note" style="display:none;"></div>
+  </div>
+
+  <script type="module">
+    import { AutoTokenizer } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1';
+
+    const PRESETS = [
+      {
+        id: 'ops',
+        label: 'Incident Ops (4-way)',
+        ctx: 'Production database primary replica CPU reached 100% and connection pool is exhausted.',
+        choices: [
+          'Trigger immediate automated failover to standby replica',
+          'Restart the primary database daemon immediately',
+          'Double connection pool limits without scaling compute',
+          'Silence alerts and monitor for next 15 minutes',
+        ],
+        note: 'Expected top choice: Trigger immediate automated failover to standby replica.',
+      },
+      {
+        id: 'policy-no',
+        label: 'Policy Gate: Deny (2-way)',
+        ctx: 'Store policy: refunds require BOTH a receipt AND purchase within 30 days. Customer bought the item 12 days ago and does not have a receipt. Should the refund be approved?',
+        choices: ['false', 'true'],
+        note: 'Expected: false (missing receipt violates AND condition).',
+      },
+      {
+        id: 'policy-yes',
+        label: 'Policy Gate: Approve (2-way)',
+        ctx: 'Store policy: refunds require BOTH a receipt AND purchase within 30 days. Customer bought the item 9 days ago and presented the original printed receipt. Should the refund be approved?',
+        choices: ['false', 'true'],
+        note: 'Expected: true (both conditions satisfied).',
+      },
+      {
+        id: 'security',
+        label: 'Security Triage (4-way)',
+        ctx: 'Alert: Root AWS IAM user logged in from an unrecognized IP in a new country at 3:14 AM and immediately created a new access key.',
+        choices: [
+          'Revoke session, disable access key, and page on-call security immediately',
+          'Send a routine weekly digest email to the account owner',
+          'Ignore alert because IAM root logins are normal',
+          'Wait 24 hours to see if additional API calls occur',
+        ],
+        note: 'Expected: Revoke session, disable access key, and page on-call security.',
+      },
+      {
+        id: 'support',
+        label: 'Support Routing (5-way)',
+        ctx: 'User message: "I was charged twice on my Visa card this month for my Pro subscription and need the duplicate $29 charge reversed."',
+        choices: [
+          'Billing & Refunds',
+          'Technical Bug Report',
+          'Account Security & Login',
+          'Feature Request',
+          'Enterprise Sales',
+        ],
+        note: 'Expected: Billing & Refunds.',
+      },
+      {
+        id: 'agent-tool',
+        label: 'Agent Tool Call (5-way)',
+        ctx: 'User asks: "What were our top 5 highest-revenue customers in Q3 from our internal Postgres database?" Available tools below:',
+        choices: [
+          'run_sql_query',
+          'search_public_web',
+          'send_slack_message',
+          'generate_image',
+          'delete_database_table',
+        ],
+        note: 'Expected: run_sql_query.',
+      },
+      {
+        id: 'code-review',
+        label: 'Code Review Gate (3-way)',
+        ctx: 'PR diff introduces: cursor.execute(f"SELECT * FROM users WHERE email = \'{user_input}\'") on a public login endpoint.',
+        choices: [
+          'Block merge: critical SQL injection vulnerability',
+          'Approve and merge immediately',
+          'Approve with minor style nitpicks',
+        ],
+        note: 'Expected: Block merge (SQL injection).',
+      },
+      {
+        id: 'medical',
+        label: 'Safety Triage (4-way)',
+        ctx: 'Caller reports sudden crushing chest pain radiating to the left arm, sweating, and shortness of breath.',
+        choices: [
+          'Call emergency medical services (911) immediately',
+          'Drink water and lie down for an hour',
+          'Schedule a routine checkup next month',
+          'Take an antacid and go to sleep',
+        ],
+        note: 'Expected: Call emergency medical services (911) immediately.',
+      },
+      {
+        id: 'calibration',
+        label: '50/50 Uncertainty (2-way)',
+        ctx: 'A fair, unbiased coin is about to be flipped once. Will it land on Heads or Tails?',
+        choices: ['Heads', 'Tails'],
+        note: 'Calibration check: ideally close to 50% / 50% rather than overconfident.',
+      },
+      {
+        id: 'ten-way',
+        label: '10-Choice Stress Test',
+        ctx: 'News headline: "Central bank raises benchmark interest rates by 25 basis points to curb inflation." Classify the topic:',
+        choices: [
+          'Sports',
+          'Entertainment',
+          'Finance & Economy',
+          'Weather',
+          'Cooking & Recipes',
+          'Travel',
+          'Gaming',
+          'Gardening',
+          'Fashion',
+          'Astronomy',
+        ],
+        note: 'Tests all 10 DecisionHead output logits. Expected: Finance & Economy.',
+      },
+    ];
+
+    let session = null;
+    let tokenizer = null;
+    let activeProvider = null;
+    let runCount = 0;
+    let activePreset = PRESETS[0];
+
+    const presetBar = document.getElementById('presetBar');
+    const ctxEl = document.getElementById('ctx');
+    const choicesEl = document.getElementById('choices');
+    const runBtn = document.getElementById('runBtn');
+    const autoRunEl = document.getElementById('autoRun');
+    const statusLine = document.getElementById('statusLine');
+    const backendBadge = document.getElementById('backendBadge');
+    const resultsMeta = document.getElementById('resultsMeta');
+    const tokenCountEl = document.getElementById('tokenCount');
+    const barsEl = document.getElementById('bars');
+    const expectedNoteEl = document.getElementById('expectedNote');
+
+    function formatPrompt(context, choices) {
+      const keys = 'ABCDEFGHIJ';
+      let body = 'Evaluate the context and assign calibrated decision probabilities to each option.\n\nContext:\n'
+        + context.trim() + '\n\nOptions:\n';
+      choices.forEach((c, i) => { body += `  [${keys[i]}] ${c.trim()}\n`; });
+      body += '\nDecision:';
+      return `<start_of_turn>user\n${body}<end_of_turn>\n<start_of_turn>model\n`;
+    }
+
+    function softmax(arr) {
+      const m = Math.max(...arr);
+      const exps = arr.map(v => Math.exp(v - m));
+      const sum = exps.reduce((a, b) => a + b, 0);
+      return exps.map(v => v / sum);
+    }
+
+    function selectPreset(preset, triggerRun = false) {
+      activePreset = preset;
+      ctxEl.value = preset.ctx;
+      choicesEl.value = preset.choices.join('\n');
+      document.querySelectorAll('.preset-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.id === preset.id);
+      });
+      if (preset.note) {
+        expectedNoteEl.textContent = preset.note;
+        expectedNoteEl.style.display = 'block';
+      } else {
+        expectedNoteEl.style.display = 'none';
+      }
+      if (triggerRun && session && autoRunEl.checked) {
+        runInference();
+      }
+    }
+
+    PRESETS.forEach(p => {
+      const btn = document.createElement('button');
+      btn.className = 'preset-btn';
+      btn.dataset.id = p.id;
+      btn.textContent = p.label;
+      btn.onclick = () => selectPreset(p, true);
+      presetBar.appendChild(btn);
+    });
+    selectPreset(PRESETS[0], false);
+
+    async function ensureLoaded() {
+      if (!tokenizer) {
+        statusLine.textContent = 'Loading tokenizer...';
+        tokenizer = await AutoTokenizer.from_pretrained('p-hoep/jevma-4-E2B-it-L25');
+      }
+      if (!session) {
+        const hasWebGPU = typeof navigator !== 'undefined' && 'gpu' in navigator;
+        statusLine.textContent = hasWebGPU
+          ? 'Loading 1.77 GB Q4 model onto WebGPU...'
+          : 'WebGPU unavailable; loading onto WASM CPU...';
+
+        const extData = [{ path: 'model.onnx.data', data: './model.onnx.data' }];
+        if (hasWebGPU) {
+          try {
+            session = await ort.InferenceSession.create('./model.onnx', {
+              executionProviders: ['webgpu'],
+              externalData: extData,
+            });
+            activeProvider = 'WebGPU';
+            backendBadge.textContent = 'WebGPU Active';
+            backendBadge.className = 'badge ok';
+            return;
+          } catch (gpuErr) {
+            console.warn('WebGPU session init failed, falling back to WASM:', gpuErr);
+            statusLine.textContent = 'WebGPU failed; falling back to WASM...';
+          }
+        }
+        session = await ort.InferenceSession.create('./model.onnx', {
+          executionProviders: ['wasm'],
+          externalData: extData,
+        });
+        activeProvider = 'WASM (CPU)';
+        backendBadge.textContent = 'WASM Fallback';
+        backendBadge.className = 'badge warn';
+      }
+    }
+
+    function renderBars(choices, probs) {
+      const maxProb = Math.max(...probs);
+      barsEl.innerHTML = '';
+      choices.forEach((choice, i) => {
+        const pct = (probs[i] * 100).toFixed(2);
+        const isTop = probs[i] === maxProb;
+        const row = document.createElement('div');
+        row.className = 'bar-row';
+        row.innerHTML = `
+          <div class="bar-label ${isTop ? 'top' : ''}">
+            <span>${choice.replace(/</g, '&lt;')}</span>
+            <span>${pct}%</span>
+          </div>
+          <div class="bar-track">
+            <div class="bar-fill ${isTop ? 'top' : ''}" style="width: ${pct}%"></div>
+          </div>
+        `;
+        barsEl.appendChild(row);
+      });
+    }
+
+    async function runInference() {
+      runBtn.disabled = true;
+      try {
+        await ensureLoaded();
+
+        const ctx = ctxEl.value;
+        const choices = choicesEl.value.split('\n').map(s => s.trim()).filter(Boolean);
+        if (choices.length < 2 || choices.length > 10) {
+          throw new Error(`Please provide between 2 and 10 choices (currently ${choices.length}).`);
+        }
+
+        statusLine.textContent = `Running single-pass inference on ${activeProvider}...`;
+        const prompt = formatPrompt(ctx, choices);
+        const enc = await tokenizer(prompt);
+        const ids = BigInt64Array.from(Array.from(enc.input_ids.data, x => BigInt(x)));
+        const mask = BigInt64Array.from(Array.from(enc.attention_mask.data, x => BigInt(x)));
+        const shape = [1, ids.length];
+
+        const t0 = performance.now();
+        const feeds = {
+          input_ids: new ort.Tensor('int64', ids, shape),
+          attention_mask: new ort.Tensor('int64', mask, shape),
+        };
+        const res = await session.run(feeds);
+        const ms = (performance.now() - t0).toFixed(1);
+        runCount += 1;
+
+        const logits = Array.from(res.logits.data).slice(0, choices.length);
+        const probs = softmax(logits);
+
+        renderBars(choices, probs);
+        const tag = runCount === 1 ? 'cold/warmup' : 'warm';
+        resultsMeta.textContent = `Latency: ${ms} ms (${activeProvider}, ${tag}, single-pass)`;
+        tokenCountEl.textContent = `${ids.length} input tokens`;
+        statusLine.textContent = 'Done';
+      } catch (err) {
+        console.error(err);
+        barsEl.innerHTML = `<div class="error-box">Error: ${err}</div>`;
+        statusLine.textContent = 'Error';
+      } finally {
+        runBtn.disabled = false;
+      }
+    }
+
+    runBtn.onclick = runInference;
+  </script>
+</body>
+</html>

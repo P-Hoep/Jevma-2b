@@ -288,6 +288,8 @@ def main() -> None:
 
     results = {}
     summary_path = out_root / "browser_quants_summary.json"
+    demo_template = Path(__file__).resolve().parent.parent / "hf_bundle" / "demo_browser.html"
+    demo_html = demo_template.read_text(encoding="utf-8") if demo_template.exists() else BROWSER_DEMO_HTML
 
     # 3. Quantize to Q4F16 WebGPU (MatMul + Gather embeddings -> 4-bit, keeping DecisionHead out_proj unquantized!)
     print(f"\n[1/3] Quantizing to Browser WebGPU Q4F16 (MatMul + Gather) -> {q4_dir}...")
@@ -315,7 +317,7 @@ def main() -> None:
     quantizer.process()
     quantizer.model.save_model_to_file(str(q4_onnx), use_external_data_format=True)
     tokenizer.save_pretrained(q4_dir)
-    (q4_dir / "demo_browser.html").write_text(BROWSER_DEMO_HTML, encoding="utf-8")
+    (q4_dir / "demo_browser.html").write_text(demo_html, encoding="utf-8")
     results["onnx_q4_webgpu"] = benchmark_onnx_model(q4_onnx, tokenizer, test_cases, ref_probs)
     summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
     print("  Q4 WebGPU result:", results["onnx_q4_webgpu"])
@@ -347,7 +349,7 @@ def main() -> None:
         q8_quantizer.process()
         q8_quantizer.model.save_model_to_file(str(q8_onnx), use_external_data_format=True)
         tokenizer.save_pretrained(q8_dir)
-        (q8_dir / "demo_browser.html").write_text(BROWSER_DEMO_HTML, encoding="utf-8")
+        (q8_dir / "demo_browser.html").write_text(demo_html, encoding="utf-8")
         results["onnx_q8"] = benchmark_onnx_model(q8_onnx, tokenizer, test_cases, ref_probs)
         summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         print("  Q8 result:", results["onnx_q8"])

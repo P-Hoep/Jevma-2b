@@ -6,6 +6,7 @@ __pycache__/
 venv/
 checkpoints/
 artifacts/
+onnx_*/
 runs/
 wandb/
 *.log

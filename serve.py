@@ -198,6 +198,76 @@ async def chat_completions(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class JevmmaONNX:
+    """Lightweight ONNX Runtime wrapper matching Jevmma.decide() for serving & JevBench."""
+
+    def __init__(self, model_path: str):
+        from pathlib import Path
+        import time
+
+        import numpy as np
+        import onnxruntime as ort
+        from transformers import AutoTokenizer
+
+        from jevmma.prompting import format_decision_prompt
+
+        self._np = np
+        self._time = time
+        self._format_prompt = format_decision_prompt
+
+        p = Path(model_path)
+        onnx_file = p if p.is_file() else (p / "model.onnx")
+        model_dir = onnx_file.parent
+        if not onnx_file.exists():
+            raise FileNotFoundError(f"ONNX model not found at {onnx_file}")
+
+        self.tokenizer = AutoTokenizer.from_pretrained(str(model_dir))
+        if self.tokenizer.pad_token is None:
+            self.tokenizer.pad_token = self.tokenizer.eos_token
+
+        avail = ort.get_available_providers()
+        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if "CUDAExecutionProvider" in avail else ["CPUExecutionProvider"]
+        self.session = ort.InferenceSession(str(onnx_file), providers=providers)
+        print(f"Loaded ONNX model {onnx_file} with providers: {self.session.get_providers()}")
+
+    def decide(
+        self,
+        context: str,
+        choices: list[str],
+        question: str | None = None,
+        key_style: str = "alpha",
+    ) -> dict[str, Any]:
+        np = self._np
+        prompt = self._format_prompt(
+            context=context,
+            choices=choices,
+            question=question,
+            key_style=key_style,
+            use_gemma_turns=True,
+        )
+        enc = self.tokenizer(prompt, return_tensors="np", truncation=True, max_length=2048)
+        feeds = {
+            "input_ids": enc["input_ids"].astype(np.int64),
+            "attention_mask": enc["attention_mask"].astype(np.int64),
+        }
+        t0 = self._time.perf_counter()
+        logits = self.session.run(["logits"], feeds)[0][0, : len(choices)].astype(np.float64)
+        latency_ms = (self._time.perf_counter() - t0) * 1000.0
+
+        logits = logits - np.max(logits)
+        exp_l = np.exp(logits)
+        probs = (exp_l / np.sum(exp_l)).tolist()
+        best_idx = int(np.argmax(probs))
+        return {
+            "choices": list(choices),
+            "probabilities": {c: float(p) for c, p in zip(choices, probs)},
+            "raw_probabilities": [float(p) for p in probs],
+            "best_index": best_idx,
+            "best_choice": choices[best_idx],
+            "latency_ms": round(latency_ms, 2),
+        }
+
+
 def main() -> None:
     global _MODEL, _MODEL_ID
     parser = argparse.ArgumentParser()
@@ -206,12 +276,20 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--compile", action="store_true", help="Enable torch.compile(mode='reduce-overhead') for lower latency")
     parser.add_argument("--mlx", action="store_true", help="Use Apple Silicon MLX backend (JevmmaMLX) instead of PyTorch")
+    parser.add_argument("--onnx", action="store_true", help="Use ONNX Runtime backend (JevmmaONNX) for exported ONNX models")
     args = parser.parse_args()
 
+    from pathlib import Path
+
     _MODEL_ID = args.model
-    if args.mlx:
+    model_path = Path(args.model)
+    is_onnx = args.onnx or args.model.endswith(".onnx") or (model_path.is_dir() and (model_path / "model.onnx").exists())
+
+    if is_onnx:
+        print(f"Loading Jevma ONNX model: {_MODEL_ID} ...")
+        _MODEL = JevmmaONNX(_MODEL_ID)
+    elif args.mlx:
         import sys
-        from pathlib import Path
 
         sys.path.insert(0, str(Path(__file__).resolve().parent / "hf_bundle"))
         from jevmma_mlx import JevmmaMLX
