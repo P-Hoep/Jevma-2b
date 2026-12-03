@@ -61,10 +61,11 @@ class MLXDecisionHead(nn.Module):
 class JevmmaMLX:
     """Fast Apple Silicon (Metal / MLX) single-pass decision model."""
 
-    def __init__(self, backbone: Any, head: MLXDecisionHead, tokenizer: Any):
+    def __init__(self, backbone: Any, head: MLXDecisionHead, tokenizer: Any, calibration: dict[str, float] | None = None):
         self.backbone = backbone
         self.head = head
         self.tokenizer = tokenizer
+        self.calibration = calibration or {}
 
     @classmethod
     def from_pretrained(cls, model_id_or_path: str = "p-hoep/jevma-4-E2B-it-MLX-4bit") -> "JevmmaMLX":
@@ -83,7 +84,12 @@ class JevmmaMLX:
         weights = mx.load(str(local_path / "decision_head.safetensors"))
         head.load_weights([(k, v.astype(mx.float32)) for k, v in weights.items()])
         mx.eval(head.parameters())
-        return cls(backbone=backbone, head=head, tokenizer=tokenizer)
+
+        calibration = None
+        cal_path = local_path / "calibration.json"
+        if cal_path.is_file():
+            calibration = json.loads(cal_path.read_text(encoding="utf-8"))
+        return cls(backbone=backbone, head=head, tokenizer=tokenizer, calibration=calibration)
 
     def _extract_last_hidden(self, tokens: mx.array) -> mx.array:
         # Call inner text decoder directly to skip lm_head
@@ -94,6 +100,31 @@ class JevmmaMLX:
         else:
             hidden = self.backbone(tokens)
         return hidden[:, -1, :]
+
+    def predict_logits(
+        self,
+        context: str,
+        choices: Sequence[str],
+        question: str | None = None,
+        key_style: str = "alpha",
+    ) -> list[float]:
+        """Return unscaled float32 logits for the given choices."""
+        prompt = format_decision_prompt(context=context, choices=choices, question=question, key_style=key_style)
+        token_ids = self.tokenizer.encode(prompt)
+        tokens = mx.array([token_ids], dtype=mx.int32)
+        pooled = self._extract_last_hidden(tokens)
+        logits = self.head(pooled, num_choices=len(choices))
+        mx.eval(logits)
+        return logits[0].tolist()
+
+    def _get_temperature(self, num_choices: int) -> float:
+        if not self.calibration:
+            return 1.0
+        if num_choices == 2 and "temperature_binary" in self.calibration:
+            return float(self.calibration["temperature_binary"])
+        if num_choices > 2 and "temperature_multi" in self.calibration:
+            return float(self.calibration["temperature_multi"])
+        return float(self.calibration.get("temperature", 1.0))
 
     def decide(
         self,
@@ -109,6 +140,9 @@ class JevmmaMLX:
 
         pooled = self._extract_last_hidden(tokens)
         logits = self.head(pooled, num_choices=len(choices))
+        temp = self._get_temperature(len(choices))
+        if temp != 1.0 and temp > 0:
+            logits = logits / temp
         probs_arr = mx.softmax(logits, axis=-1)
         mx.eval(probs_arr)
 
