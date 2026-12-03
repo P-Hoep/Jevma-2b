@@ -225,10 +225,43 @@ def _save_summary(summary_path: Path, results: dict) -> None:
     summary_path.write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
 
 
+def _find_decision_head_nodes(onnx_path: Path) -> list[str]:
+    """Find exact ONNX MatMul/Gemm node names belonging to DecisionHead (dense + out_proj)."""
+    import onnx
+
+    model = onnx.load(str(onnx_path), load_external_data=False)
+    head_tensors: set[str] = set()
+    for init in model.graph.initializer:
+        if "head.dense" in init.name or "head.out_proj" in init.name:
+            head_tensors.add(init.name)
+    excluded: set[str] = set()
+    for _ in range(4):
+        for node in model.graph.node:
+            if any(inp in head_tensors for inp in node.input):
+                if node.op_type in ("MatMul", "Gemm"):
+                    if node.name:
+                        excluded.add(node.name)
+                else:
+                    head_tensors.update(node.output)
+    return sorted(excluded)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-model", type=str, default="p-hoep/jevma-4-E2B-it-L25")
     parser.add_argument("--out-root", type=str, default="artifacts/browser_quants_L25")
+    parser.add_argument(
+        "--export-dtype",
+        type=str,
+        default="float32",
+        choices=["float32", "float16"],
+        help="float32 avoids Gemma 4 fp16 activation overflow (recommended on L4/High-RAM).",
+    )
+    parser.add_argument(
+        "--symmetric",
+        action="store_true",
+        help="Use symmetric 4-bit quantization (default: asymmetric with zero-point, matching MLX).",
+    )
     parser.add_argument("--skip-q8", action="store_true")
     parser.add_argument("--skip-fp16", action="store_true")
     parser.add_argument(
@@ -236,7 +269,7 @@ def main() -> None:
         type=str,
         default="all",
         choices=["all", "export_fp16", "q4_matmul", "q4_gather", "q8", "fp16"],
-        help="Run all stages in isolated subprocesses (12 GB RAM safe) or a single stage.",
+        help="Run all stages in isolated subprocesses or a single stage.",
     )
     args = parser.parse_args()
 
@@ -257,14 +290,17 @@ def main() -> None:
         if not args.skip_fp16:
             stages.append("fp16")
         for st in stages:
-            print(f"\n>>> Running isolated stage [{st}] (fresh process for 12 GB RAM safety)...")
+            print(f"\n>>> Running isolated stage [{st}] (dtype={args.export_dtype}, symmetric={args.symmetric})...")
             cmd = [
                 sys.executable,
                 str(Path(__file__).resolve()),
                 "--source-model", args.source_model,
                 "--out-root", str(out_root),
+                "--export-dtype", args.export_dtype,
                 "--stage", st,
             ]
+            if args.symmetric:
+                cmd.append("--symmetric")
             subprocess.run(cmd, check=True)
 
         shutil.rmtree(fp16_staging_dir, ignore_errors=True)
@@ -295,11 +331,16 @@ def main() -> None:
 
         shutil.rmtree(fp16_staging_dir, ignore_errors=True)
         fp16_staging_dir.mkdir(parents=True, exist_ok=True)
-        print(f"Loading {args.source_model} in float16 for memory-efficient ONNX export...")
-        export_device = "cuda" if torch.cuda.is_available() else "cpu"
+        torch_dtype = torch.float32 if args.export_dtype == "float32" else torch.float16
+        if torch.cuda.is_available():
+            vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+            export_device = "cuda" if (args.export_dtype == "float16" or vram_gb >= 18.0) else "cpu"
+        else:
+            export_device = "cpu"
+        print(f"Loading {args.source_model} in {args.export_dtype} on {export_device} for ONNX export...")
         backbone = AutoModel.from_pretrained(
             args.source_model,
-            dtype=torch.float16,
+            dtype=torch_dtype,
             attn_implementation="eager",
             low_cpu_mem_usage=True,
         ).to(export_device).eval()
@@ -314,7 +355,7 @@ def main() -> None:
                 ref_probs.append(torch.softmax(logits.float(), dim=-1).cpu().numpy().tolist())
         ref_probs_path.write_text(json.dumps(ref_probs), encoding="utf-8")
 
-        print(f"Exporting unified FP16 ONNX graph on {export_device} to {fp16_onnx}...")
+        print(f"Exporting unified {args.export_dtype.upper()} ONNX graph on {export_device} to {fp16_onnx}...")
         dummy_enc = tokenizer(format_decision_prompt(TEST_CASES[0][0], TEST_CASES[0][1]), return_tensors="pt")
         torch.onnx.export(
             wrapper,
@@ -330,7 +371,7 @@ def main() -> None:
             opset_version=18,
             do_constant_folding=True,
         )
-        print(f"Exported base FP16 ONNX ({dir_size_gb(fp16_staging_dir):.2f} GB)")
+        print(f"Exported base {args.export_dtype.upper()} ONNX ({dir_size_gb(fp16_staging_dir):.2f} GB)")
         return
 
     ref_probs = [np.array(p, dtype=np.float32) for p in json.loads(ref_probs_path.read_text(encoding="utf-8"))]
@@ -345,12 +386,14 @@ def main() -> None:
             MatMulNBitsQuantizer,
         )
 
-        print(f"\n[Pass 1/2] Quantizing MatMul layers to 4-bit -> {q4_matmul_dir}...")
+        head_nodes = _find_decision_head_nodes(fp16_onnx)
+        print(f"\n[Pass 1/2] Quantizing MatMul layers to 4-bit (is_symmetric={args.symmetric}) -> {q4_matmul_dir}...")
+        print(f"  Preserving DecisionHead nodes in float32: {head_nodes}")
         shutil.rmtree(q4_matmul_dir, ignore_errors=True)
         q4_matmul_dir.mkdir(parents=True, exist_ok=True)
         q_config = DefaultWeightOnlyQuantConfig(
             block_size=32,
-            is_symmetric=True,
+            is_symmetric=args.symmetric,
             accuracy_level=4,
             quant_format=quant_utils.QuantFormat.QOperator,
             op_types_to_quantize=("MatMul",),
@@ -361,9 +404,9 @@ def main() -> None:
             model=str(fp16_onnx),
             bits=4,
             block_size=32,
-            is_symmetric=True,
+            is_symmetric=args.symmetric,
             accuracy_level=4,
-            nodes_to_exclude=["out_proj"],
+            nodes_to_exclude=head_nodes,
             algo_config=q_config,
         )
         quantizer.process()
@@ -379,14 +422,14 @@ def main() -> None:
         )
 
         target_dir = out_root / "onnx_q4_webgpu"
-        print(f"\n[Pass 2/2] Quantizing Gather embeddings to 4-bit -> {target_dir}...")
+        print(f"\n[Pass 2/2] Quantizing Gather embeddings to 4-bit (is_symmetric={args.symmetric}) -> {target_dir}...")
         shutil.rmtree(target_dir, ignore_errors=True)
         target_dir.mkdir(parents=True, exist_ok=True)
         target_onnx = target_dir / "model.onnx"
 
         q_config = DefaultWeightOnlyQuantConfig(
             block_size=32,
-            is_symmetric=True,
+            is_symmetric=args.symmetric,
             accuracy_level=4,
             quant_format=quant_utils.QuantFormat.QOperator,
             op_types_to_quantize=("Gather",),
@@ -397,7 +440,7 @@ def main() -> None:
             model=str(q4_matmul_onnx),
             bits=4,
             block_size=32,
-            is_symmetric=True,
+            is_symmetric=args.symmetric,
             accuracy_level=4,
             algo_config=q_config,
         )
