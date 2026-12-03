@@ -4,12 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Any
 
 import mlx.core as mx
 import numpy as np
@@ -17,10 +19,53 @@ from tqdm import tqdm
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "hf_bundle"))
-sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from jevmma.dataset import normalize_record  # noqa: E402
 from jevmma_mlx import JevmmaMLX  # noqa: E402
+
+
+def normalize_record(raw: dict[str, Any], max_choices: int = 10) -> dict[str, Any] | None:
+    """Pure-Python normalizer matching jevmma.dataset.normalize_record (no torch needed)."""
+    context = raw.get("state") or raw.get("context") or raw.get("prompt") or ""
+    question = raw.get("question") or ""
+    options = raw.get("options") or raw.get("choices")
+
+    probs = raw.get("choice")
+    if probs is None:
+        probs = raw.get("probs") or raw.get("probabilities") or raw.get("target")
+    if probs is None and raw.get("noul") is not None:
+        probs = raw["noul"]
+        if options is None:
+            options = ["false", "true"]
+
+    if options is None or probs is None:
+        return None
+    if not isinstance(options, (list, tuple)) or not isinstance(probs, (list, tuple)):
+        return None
+    if len(options) != len(probs) or not (2 <= len(options) <= max_choices):
+        return None
+
+    try:
+        float_probs = [float(p) for p in probs]
+    except (TypeError, ValueError):
+        return None
+    if any(p < 0.0 or p != p for p in float_probs):
+        return None
+    total = sum(float_probs)
+    if total <= 0.0:
+        return None
+    return {
+        "context": str(context).strip(),
+        "question": str(question).strip(),
+        "choices": [str(c).strip() for c in options],
+        "target_probs": [p / total for p in float_probs],
+    }
+
+
+def is_heldout_context(context: str) -> bool:
+    """Matches jevmma.dataset.deterministic_split: True for 'val' or 'ood' (5% held out from training)."""
+    digest = hashlib.sha256(context.encode("utf-8")).digest()
+    bucket = int.from_bytes(digest[:4], "big") / float(2**32)
+    return bucket < 0.05
 
 
 def fetch_calibration_records(dataset_id: str, count: int, offset: int = 700000) -> list[dict]:
@@ -50,7 +95,7 @@ def fetch_calibration_records(dataset_id: str, count: int, offset: int = 700000)
             break
         for item in rows:
             norm = normalize_record(item.get("row", {}))
-            if norm is not None:
+            if norm is not None and is_heldout_context(norm["context"]):
                 records.append(norm)
                 pbar.update(1)
                 if len(records) >= count:
