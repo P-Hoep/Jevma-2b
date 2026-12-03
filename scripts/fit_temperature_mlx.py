@@ -68,7 +68,7 @@ def is_heldout_context(context: str) -> bool:
     return bucket < 0.05
 
 
-def fetch_calibration_records(dataset_id: str, count: int, offset: int = 700000) -> list[dict]:
+def fetch_calibration_records(dataset_id: str, count: int, offset: int = 0) -> list[dict]:
     """Fetch clean held-out records from HF Datasets Server API (zero extra dependencies)."""
     records: list[dict] = []
     batch_size = 100
@@ -171,7 +171,7 @@ def main() -> None:
     parser.add_argument("--model", type=str, default="artifacts/jevma-4-E2B-it-L25-MLX-4bit")
     parser.add_argument("--dataset-id", type=str, default="SargeDev/jev-distill-corpus-v3")
     parser.add_argument("--samples", type=int, default=400, help="Number of held-out validation rows to fit temperature on")
-    parser.add_argument("--offset", type=int, default=700000, help="Dataset row offset (tail of corpus, separate from JevBench)")
+    parser.add_argument("--offset", type=int, default=0, help="Dataset row offset (filtered strictly to held-out val/ood rows)")
     parser.add_argument("--objective", choices=["kl", "brier", "ece"], default="kl")
     parser.add_argument("--write", action="store_true", help="Write calibration.json into the model directory")
     parser.add_argument("--run-jevbench", action="store_true", help="After writing calibration.json, run Official JevBench on this model")
