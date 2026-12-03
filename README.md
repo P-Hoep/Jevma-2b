@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/jevma_logo.png" alt="Jevma Logo" width="320" />
+</p>
+
 # Jevma-4-E2B-it (`p-hoep/jevma-4-E2B-it`)
 
 A lightweight, single-pass calibrated **Jev (System 1) probabilistic decision model** built by modifying [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) with a 2-layer `float32` MLP `DecisionHead` and dynamic logit masking (2–10 choices).
