@@ -14,42 +14,40 @@ import time
 from pathlib import Path
 
 import numpy as np
-import torch
-import torch.nn as nn
-from transformers import AutoModel, AutoTokenizer
-
-from jevmma.modeling import DecisionHead
-from jevmma.prompting import format_decision_prompt
 
 
 def dir_size_gb(path: Path) -> float:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) / (1024**3)
 
 
-class JevmaOnnxWrapper(nn.Module):
-    """Unified single-pass graph: (input_ids, attention_mask) -> 10 choice logits (float32)."""
+def _make_onnx_wrapper(backbone, head):
+    import torch
+    import torch.nn as nn
 
-    def __init__(self, backbone: nn.Module, head: DecisionHead):
-        super().__init__()
-        self.backbone = backbone
-        self.head = head
+    class JevmaOnnxWrapper(nn.Module):
+        """Unified single-pass graph: (input_ids, attention_mask) -> 10 choice logits (float32)."""
 
-    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
-        out = self.backbone(
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            use_cache=False,
-            return_dict=True,
-        )
-        hidden = out.last_hidden_state
-        # ONNX-friendly last non-padding token index
-        seq_len = attention_mask.shape[1]
-        positions = torch.arange(seq_len, device=attention_mask.device, dtype=torch.long).unsqueeze(0)
-        last_idx = (positions * attention_mask.long()).argmax(dim=1)
-        # Gather along dim=1 cleanly for ONNX export
-        gather_idx = last_idx.view(-1, 1, 1).expand(-1, 1, hidden.shape[-1])
-        pooled = torch.gather(hidden, dim=1, index=gather_idx).squeeze(1)
-        return self.head(pooled, num_choices=None)
+        def __init__(self, b: nn.Module, h: nn.Module):
+            super().__init__()
+            self.backbone = b
+            self.head = h
+
+        def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
+            out = self.backbone(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                use_cache=False,
+                return_dict=True,
+            )
+            hidden = out.last_hidden_state
+            seq_len = attention_mask.shape[1]
+            positions = torch.arange(seq_len, device=attention_mask.device, dtype=torch.long).unsqueeze(0)
+            last_idx = (positions * attention_mask.long()).argmax(dim=1)
+            gather_idx = last_idx.view(-1, 1, 1).expand(-1, 1, hidden.shape[-1])
+            pooled = torch.gather(hidden, dim=1, index=gather_idx).squeeze(1)
+            return self.head(pooled, num_choices=None)
+
+    return JevmaOnnxWrapper(backbone, head).eval()
 
 
 BROWSER_DEMO_HTML = """<!DOCTYPE html>
@@ -156,6 +154,7 @@ def benchmark_onnx_model(
     ref_probs: list[np.ndarray],
 ) -> dict:
     import onnxruntime as ort
+    from jevmma.prompting import format_decision_prompt
 
     providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if "CUDAExecutionProvider" in ort.get_available_providers() else ["CPUExecutionProvider"]
     sess = ort.InferenceSession(str(onnx_path), providers=providers)
@@ -281,11 +280,16 @@ def main() -> None:
     for logger_name in ("onnx_ir", "onnxscript", "torch.onnx"):
         logging.getLogger(logger_name).setLevel(logging.WARNING)
 
-    tokenizer = AutoTokenizer.from_pretrained(args.source_model)
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-
     if args.stage == "export_fp16":
+        import torch
+        from transformers import AutoModel, AutoTokenizer
+        from jevmma.modeling import DecisionHead
+        from jevmma.prompting import format_decision_prompt
+
+        tokenizer = AutoTokenizer.from_pretrained(args.source_model)
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
+
         shutil.rmtree(fp16_staging_dir, ignore_errors=True)
         fp16_staging_dir.mkdir(parents=True, exist_ok=True)
         print(f"Loading {args.source_model} in float16 for memory-efficient ONNX export...")
@@ -297,7 +301,7 @@ def main() -> None:
             low_cpu_mem_usage=True,
         ).to(export_device).eval()
         head = DecisionHead.from_pretrained(args.source_model, device=export_device).eval()
-        wrapper = JevmaOnnxWrapper(backbone, head).eval()
+        wrapper = _make_onnx_wrapper(backbone, head)
 
         ref_probs = []
         with torch.no_grad():
@@ -366,10 +370,15 @@ def main() -> None:
         )
         quantizer.process()
         quantizer.model.save_model_to_file(str(target_onnx), use_external_data_format=True)
-        # Release the 6.2 GB FP16 proto BEFORE loading ONNX Runtime session!
+        # Release the 6.2 GB FP16 proto BEFORE importing transformers or loading ONNX Runtime!
         del quantizer
         gc.collect()
 
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(args.source_model)
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
         tokenizer.save_pretrained(target_dir)
         (target_dir / "demo_browser.html").write_text(demo_html, encoding="utf-8")
         results[key_name] = benchmark_onnx_model(target_onnx, tokenizer, TEST_CASES, ref_probs)
@@ -378,6 +387,11 @@ def main() -> None:
         return
 
     if args.stage == "fp16":
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(args.source_model)
+        if tokenizer.pad_token is None:
+            tokenizer.pad_token = tokenizer.eos_token
         fp16_dir = out_root / "onnx_fp16"
         print(f"\nSaving FP16 ONNX to {fp16_dir}...")
         shutil.rmtree(fp16_dir, ignore_errors=True)
