@@ -224,13 +224,23 @@ class JevmmaONNX:
 
         p = Path(model_path)
         if not p.exists():
+            import shutil
             from huggingface_hub import snapshot_download
 
-            # Use a real local_dir (not HF's symlinked snapshot cache) so ONNX Runtime's
-            # external-data path check sees model.onnx and model.onnx.data in the same directory.
+            snap_dir = Path(snapshot_download(repo_id=model_path))
+            # Materialize real (non-symlink) files so ONNX Runtime's external-data check
+            # sees model.onnx and model.onnx.data in the exact same directory.
             safe_id = "".join(c if c.isalnum() or c in "-_." else "_" for c in model_path)
             local_cache = Path("/tmp/jevmma_onnx_models") / safe_id
-            p = Path(snapshot_download(repo_id=model_path, local_dir=str(local_cache)))
+            local_cache.mkdir(parents=True, exist_ok=True)
+            for item in snap_dir.iterdir():
+                if item.is_file():
+                    dst = local_cache / item.name
+                    if not dst.exists() or dst.is_symlink():
+                        if dst.is_symlink():
+                            dst.unlink()
+                        shutil.copy2(item.resolve(), dst)
+            p = local_cache
         onnx_file = p if p.is_file() else (p / "model.onnx")
         model_dir = onnx_file.parent
         if not onnx_file.exists():
