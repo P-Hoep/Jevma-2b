@@ -504,6 +504,47 @@ class _PauseTokenDataset(Dataset):
         return {"input_ids": ids, "probs": probs, "num_choices": k}
 
 
+class _EquivCollator:
+    """Picklable top-level collator for multi-worker DataLoader (num_workers > 0)."""
+
+    def __init__(self, pad_id: int):
+        self.pad_id = pad_id
+
+    def __call__(self, batch: list[dict]) -> dict[str, torch.Tensor]:
+        bsz = len(batch)
+        max_t = max(len(x["input_ids"]) for x in batch)
+        max_k = max(x["num_choices"] for x in batch)
+
+        input_ids = torch.full((bsz, max_t), self.pad_id, dtype=torch.long)
+        attn_mask = torch.zeros((bsz, max_t), dtype=torch.long)
+        opt_ends = torch.zeros((bsz, max_k), dtype=torch.long)
+        opt_mask = torch.zeros((bsz, max_k), dtype=torch.bool)
+        probs = torch.zeros((bsz, max_k), dtype=torch.float32)
+        dec_idx = torch.zeros((bsz,), dtype=torch.long)
+        num_choices = torch.zeros((bsz,), dtype=torch.long)
+
+        for i, x in enumerate(batch):
+            t = len(x["input_ids"])
+            k = x["num_choices"]
+            input_ids[i, :t] = torch.tensor(x["input_ids"], dtype=torch.long)
+            attn_mask[i, :t] = 1
+            opt_ends[i, :k] = torch.tensor(x["opt_ends"], dtype=torch.long)
+            opt_mask[i, :k] = True
+            probs[i, :k] = torch.tensor(x["probs"], dtype=torch.float32)
+            dec_idx[i] = x["dec_idx"]
+            num_choices[i] = k
+
+        return {
+            "input_ids": input_ids,
+            "attention_mask": attn_mask,
+            "opt_ends": opt_ends,
+            "opt_mask": opt_mask,
+            "dec_idx": dec_idx,
+            "target_probs": probs,
+            "num_choices": num_choices,
+        }
+
+
 # ── In-Process JevBench FastAPI Server ────────────────────────────────────────
 
 
@@ -1522,19 +1563,71 @@ class AblationRunner:
 
     # ── Experiment 6: Winner Combo B — Equivariant Option Head + Pause Tokens x6 ──
 
+    def _ensure_train_records(self, min_samples: int) -> None:
+        if len(self.train_records) >= min_samples:
+            return
+        print(f"Expanding training set from {len(self.train_records):,} to {min_samples:,} unique rows...")
+        raw_ds = load_dataset(self.cfg.dataset_id, split="train")
+        expanded: list[dict] = []
+        for row in raw_ds:
+            norm = normalize_record(row)
+            if norm is None:
+                continue
+            if deterministic_split(norm["context"]) == "train":
+                expanded.append(norm)
+                if len(expanded) >= min_samples:
+                    break
+        self.train_records = expanded
+        print(f"Training set ready: {len(self.train_records):,} unique rows.")
+
     def run_exp6_combo_b_equiv_pause(
         self,
-        max_steps: int = 2000,
+        max_steps: int = 6000,
         warmup_steps: int = 300,
+        train_samples: int | None = 200_000,
+        batch_size: int = 8,
+        grad_accum: int = 4,
+        num_workers: int = 4,
         eval_lengths: tuple[int, ...] = (1024, 2048),
-        save_dir: str | None = None,
+        save_dir: str = "/content/jevma_l25_v2_comboB",
+        checkpoint_every: int = 1000,
+        push_to_hub_repo: str | None = None,
+        resume_from: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Combo B: EquivariantOptionHead + 6 Pause Tokens + Permutation Aug + Merged LoRA Eval."""
+        """Combo B (L25-v2): EquivariantOptionHead + 6 Pause Tokens + Fast DataLoader + Checkpointing + HF Upload."""
+        from huggingface_hub import HfApi, snapshot_download
+        from peft import PeftModel
+        from safetensors.torch import load_file, save_file
+
+        if train_samples is not None:
+            self._ensure_train_records(train_samples)
+
+        # Offload base_backbone to CPU to free ~6.2 GB VRAM for larger batch_size on Colab L4
+        offloaded_base = False
+        if self.base_backbone is not None:
+            self.base_backbone.to("cpu")
+            offloaded_base = True
         gc.collect()
         torch.cuda.empty_cache()
 
         pause_ids = resolve_pause_token_ids(self.tokenizer, self.cfg.num_pause_tokens)
-        print(f"[Combo B] EquivariantHead + Pause x{len(pause_ids)} | warmup={warmup_steps}, steps={max_steps}")
+        out_dir = Path(save_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        ckpt_dir = out_dir / "checkpoint"
+        head_cfg_dict = {
+            "hidden_size": self.hidden_size,
+            "proj_dim": 512,
+            "num_heads": 4,
+            "use_learned_temp": self.cfg.equiv_use_learned_temp,
+            "tau_min": self.cfg.tau_min,
+            "pause_token_ids": pause_ids,
+        }
+
+        print(
+            f"[Combo B / L25-v2] EquivariantHead + Pause x{len(pause_ids)} | "
+            f"rows={len(self.train_records):,} | bs={batch_size}x{grad_accum}={batch_size * grad_accum} | "
+            f"warmup={warmup_steps} | steps={max_steps} | save_dir={out_dir}"
+        )
 
         backbone = load_backbone(
             self.cfg.base_model_id, torch_dtype=self.dtype, device_map={"": self.device}, attn_implementation="sdpa"
@@ -1556,63 +1649,100 @@ class AblationRunner:
                 permute_choices=True,
                 pause_ids=pause_ids,
             ),
-            batch_size=self.cfg.lora_batch_size,
+            batch_size=batch_size,
             shuffle=True,
-            collate_fn=self._collate_equiv,
+            num_workers=num_workers,
+            pin_memory=torch.cuda.is_available(),
+            collate_fn=_EquivCollator(self.tokenizer.pad_token_id),
         )
 
-        # Stage A: Frozen-backbone head warmup
-        backbone.eval()
-        for p in backbone.parameters():
-            p.requires_grad_(False)
+        hf_api = HfApi() if push_to_hub_repo else None
+        if hf_api is not None and push_to_hub_repo:
+            hf_api.create_repo(repo_id=push_to_hub_repo, exist_ok=True)
+            print(f"[Combo B] Hugging Face Hub target ready: https://huggingface.co/{push_to_hub_repo}")
 
-        opt_a = torch.optim.AdamW(head.parameters(), lr=5e-4, weight_decay=0.01)
-        head.train()
-        step_a = 0
-        pbar_a = tqdm(total=warmup_steps, desc="Combo B Stage A (Warmup)")
-        opt_a.zero_grad()
-        while step_a < warmup_steps:
-            for bi, batch in enumerate(loader):
-                with torch.no_grad():
-                    hidden = extract_full_hidden_states(
-                        backbone, batch["input_ids"].to(self.device), batch["attention_mask"].to(self.device)
+        start_step = 0
+        resumed = False
+        if resume_from:
+            res_path = Path(resume_from)
+            if not res_path.is_dir():
+                res_path = Path(snapshot_download(repo_id=resume_from))
+            if (res_path / "checkpoint").is_dir():
+                res_path = res_path / "checkpoint"
+            head_file = res_path / "equivariant_head.safetensors"
+            if head_file.is_file():
+                head.load_state_dict(load_file(str(head_file)), strict=True)
+            if (res_path / "adapter_config.json").is_file():
+                backbone = PeftModel.from_pretrained(backbone, str(res_path), is_trainable=True)
+                resumed = True
+            state_file = res_path / "training_state.json"
+            if state_file.is_file():
+                start_step = int(json.loads(state_file.read_text(encoding="utf-8")).get("step", 0))
+            print(f"[Combo B] Resumed from {res_path} at step {start_step}/{max_steps}")
+
+        if not resumed:
+            # Stage A: Frozen-backbone head warmup
+            backbone.eval()
+            for p in backbone.parameters():
+                p.requires_grad_(False)
+
+            opt_a = torch.optim.AdamW(head.parameters(), lr=5e-4, weight_decay=0.01)
+            head.train()
+            step_a = 0
+            pbar_a = tqdm(total=warmup_steps, desc="Combo B Stage A (Warmup)")
+            opt_a.zero_grad()
+            while step_a < warmup_steps:
+                for bi, batch in enumerate(loader):
+                    with torch.no_grad():
+                        hidden = extract_full_hidden_states(
+                            backbone,
+                            batch["input_ids"].to(self.device, non_blocking=True),
+                            batch["attention_mask"].to(self.device, non_blocking=True),
+                        )
+                    opt_h, dec_h = gather_option_and_decision_states(
+                        hidden,
+                        batch["opt_ends"].to(self.device, non_blocking=True),
+                        batch["dec_idx"].to(self.device, non_blocking=True),
                     )
-                opt_h, dec_h = gather_option_and_decision_states(
-                    hidden, batch["opt_ends"].to(self.device), batch["dec_idx"].to(self.device)
-                )
-                logits = head(opt_h, dec_h, batch["opt_mask"].to(self.device))
-                loss = (
-                    masked_kl_distillation_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
-                    + 0.25 * masked_brier_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
-                ) / self.cfg.lora_grad_accum
-                loss.backward()
-                if (bi + 1) % self.cfg.lora_grad_accum == 0:
-                    torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
-                    opt_a.step()
-                    opt_a.zero_grad()
-                    step_a += 1
-                    pbar_a.update(1)
-                    pbar_a.set_postfix(loss=f"{loss.item() * self.cfg.lora_grad_accum:.4f}")
-                    if step_a >= warmup_steps:
-                        break
-        pbar_a.close()
+                    logits = head(opt_h, dec_h, batch["opt_mask"].to(self.device, non_blocking=True))
+                    t_probs = batch["target_probs"].to(self.device, non_blocking=True)
+                    n_ch = batch["num_choices"].to(self.device, non_blocking=True)
+                    loss = (
+                        masked_kl_distillation_loss(logits, t_probs, n_ch)
+                        + 0.25 * masked_brier_loss(logits, t_probs, n_ch)
+                    ) / grad_accum
+                    loss.backward()
+                    if (bi + 1) % grad_accum == 0:
+                        torch.nn.utils.clip_grad_norm_(head.parameters(), 1.0)
+                        opt_a.step()
+                        opt_a.zero_grad()
+                        step_a += 1
+                        pbar_a.update(1)
+                        pbar_a.set_postfix(loss=f"{loss.item() * grad_accum:.4f}")
+                        if step_a >= warmup_steps:
+                            break
+            pbar_a.close()
 
-        # Stage B: Joint LoRA + EquivariantOptionHead
-        target_mods = resolve_lora_target_modules(
-            backbone, ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
-        )
-        backbone = get_peft_model(
-            backbone,
-            LoraConfig(
-                r=self.cfg.lora_r,
-                lora_alpha=self.cfg.lora_alpha,
-                lora_dropout=self.cfg.lora_dropout,
-                target_modules=target_mods,
-                bias="none",
-            ),
-        )
-        backbone.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            target_mods = resolve_lora_target_modules(
+                backbone, ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+            )
+            backbone = get_peft_model(
+                backbone,
+                LoraConfig(
+                    r=self.cfg.lora_r,
+                    lora_alpha=self.cfg.lora_alpha,
+                    lora_dropout=self.cfg.lora_dropout,
+                    target_modules=target_mods,
+                    bias="none",
+                ),
+            )
+
+        if hasattr(backbone, "activation_checkpointing_enable"):
+            backbone.activation_checkpointing_enable()
+        else:
+            backbone.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         backbone.train()
+        head.train()
 
         trainable_backbone = [p for p in backbone.parameters() if p.requires_grad]
         opt_b = torch.optim.AdamW(
@@ -1625,65 +1755,74 @@ class AblationRunner:
         sched_b = get_cosine_schedule_with_warmup(
             opt_b, num_warmup_steps=max(40, max_steps // 10), num_training_steps=max_steps
         )
+        for _ in range(start_step):
+            sched_b.step()
 
-        step_b = 0
-        pbar_b = tqdm(total=max_steps, desc="Combo B Stage B (LoRA + Equiv + Pause)")
+        def _save_checkpoint(cur_step: int) -> None:
+            ckpt_dir.mkdir(parents=True, exist_ok=True)
+            backbone.save_pretrained(ckpt_dir)
+            state = {k: v.detach().cpu().float().contiguous() for k, v in head.state_dict().items()}
+            save_file(state, str(ckpt_dir / "equivariant_head.safetensors"))
+            (ckpt_dir / "equivariant_head_config.json").write_text(json.dumps(head_cfg_dict, indent=2) + "\n")
+            (ckpt_dir / "training_state.json").write_text(json.dumps({"step": cur_step, "max_steps": max_steps}, indent=2) + "\n")
+            print(f"\n[Combo B] Saved checkpoint at step {cur_step} -> {ckpt_dir}")
+            if hf_api is not None and push_to_hub_repo:
+                hf_api.upload_folder(
+                    folder_path=str(ckpt_dir),
+                    path_in_repo="checkpoint",
+                    repo_id=push_to_hub_repo,
+                    commit_message=f"Checkpoint step {cur_step}/{max_steps}",
+                )
+                print(f"[Combo B] Pushed checkpoint step {cur_step} to {push_to_hub_repo}/checkpoint")
+
+        step_b = start_step
+        pbar_b = tqdm(total=max_steps, initial=start_step, desc="Combo B Stage B (L25-v2)")
         opt_b.zero_grad()
         while step_b < max_steps:
             for bi, batch in enumerate(loader):
                 hidden = extract_full_hidden_states(
-                    backbone, batch["input_ids"].to(self.device), batch["attention_mask"].to(self.device)
+                    backbone,
+                    batch["input_ids"].to(self.device, non_blocking=True),
+                    batch["attention_mask"].to(self.device, non_blocking=True),
                 )
                 opt_h, dec_h = gather_option_and_decision_states(
-                    hidden, batch["opt_ends"].to(self.device), batch["dec_idx"].to(self.device)
+                    hidden,
+                    batch["opt_ends"].to(self.device, non_blocking=True),
+                    batch["dec_idx"].to(self.device, non_blocking=True),
                 )
-                logits = head(opt_h, dec_h, batch["opt_mask"].to(self.device))
+                logits = head(opt_h, dec_h, batch["opt_mask"].to(self.device, non_blocking=True))
+                t_probs = batch["target_probs"].to(self.device, non_blocking=True)
+                n_ch = batch["num_choices"].to(self.device, non_blocking=True)
                 loss = (
-                    masked_kl_distillation_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
-                    + 0.25 * masked_brier_loss(logits, batch["target_probs"].to(self.device), batch["num_choices"].to(self.device))
-                ) / self.cfg.lora_grad_accum
+                    masked_kl_distillation_loss(logits, t_probs, n_ch)
+                    + 0.25 * masked_brier_loss(logits, t_probs, n_ch)
+                ) / grad_accum
                 loss.backward()
-                if (bi + 1) % self.cfg.lora_grad_accum == 0:
+                if (bi + 1) % grad_accum == 0:
                     torch.nn.utils.clip_grad_norm_(list(head.parameters()) + trainable_backbone, 1.0)
                     opt_b.step()
                     sched_b.step()
                     opt_b.zero_grad()
                     step_b += 1
                     pbar_b.update(1)
-                    pbar_b.set_postfix(loss=f"{loss.item() * self.cfg.lora_grad_accum:.4f}")
+                    pbar_b.set_postfix(loss=f"{loss.item() * grad_accum:.4f}", lr=f"{sched_b.get_last_lr()[0]:.2e}")
+                    if checkpoint_every > 0 and step_b % checkpoint_every == 0 and step_b < max_steps:
+                        _save_checkpoint(step_b)
                     if step_b >= max_steps:
                         break
         pbar_b.close()
 
-        # Merge LoRA into base weights for true production latency
+        # Merge LoRA into base weights for true production latency & final export
         backbone.eval()
         merged_backbone = backbone.merge_and_unload().eval()
         head.eval()
 
-        if save_dir is not None:
-            from safetensors.torch import save_file
-
-            out_dir = Path(save_dir)
-            out_dir.mkdir(parents=True, exist_ok=True)
-            merged_backbone.save_pretrained(out_dir)
-            self.tokenizer.save_pretrained(out_dir)
-            state = {k: v.detach().cpu().float().contiguous() for k, v in head.state_dict().items()}
-            save_file(state, str(out_dir / "equivariant_head.safetensors"))
-            (out_dir / "equivariant_head_config.json").write_text(
-                json.dumps(
-                    {
-                        "hidden_size": self.hidden_size,
-                        "proj_dim": 512,
-                        "num_heads": 4,
-                        "use_learned_temp": self.cfg.equiv_use_learned_temp,
-                        "tau_min": self.cfg.tau_min,
-                        "pause_token_ids": pause_ids,
-                    },
-                    indent=2,
-                )
-                + "\n"
-            )
-            print(f"[Combo B] Saved merged checkpoint to {out_dir}")
+        merged_backbone.save_pretrained(out_dir)
+        self.tokenizer.save_pretrained(out_dir)
+        state = {k: v.detach().cpu().float().contiguous() for k, v in head.state_dict().items()}
+        save_file(state, str(out_dir / "equivariant_head.safetensors"))
+        (out_dir / "equivariant_head_config.json").write_text(json.dumps(head_cfg_dict, indent=2) + "\n")
+        print(f"[Combo B] Saved final merged L25-v2 model to {out_dir}")
 
         rows = []
         for max_len in eval_lengths:
@@ -1709,11 +1848,25 @@ class AblationRunner:
                 logits = head(opt_h, dec_h, opt_mask)
                 return F.softmax(logits, dim=-1)[0].cpu().tolist()
 
-            rows.append(self.benchmark(f"6_comboB_equiv_pause_{max_steps}s_len{max_len}", _predict))
+            rows.append(self.benchmark(f"6_comboB_L25v2_{max_steps}s_len{max_len}", _predict))
+
+        (out_dir / "ablation_results.json").write_text(json.dumps(rows, indent=2) + "\n")
+
+        if hf_api is not None and push_to_hub_repo:
+            print(f"[Combo B] Uploading final merged L25-v2 model to {push_to_hub_repo} ...")
+            hf_api.upload_folder(
+                folder_path=str(out_dir),
+                repo_id=push_to_hub_repo,
+                ignore_patterns=["checkpoint/**"],
+                commit_message=f"Upload merged L25-v2 (EquivariantHead + Pause x{len(pause_ids)}, {max_steps} steps)",
+            )
+            print(f"[Combo B] Published to https://huggingface.co/{push_to_hub_repo}")
 
         del merged_backbone, backbone
         gc.collect()
         torch.cuda.empty_cache()
+        if offloaded_base and self.base_backbone is not None:
+            self.base_backbone.to(self.device)
         return rows
 
     def summary(self):
