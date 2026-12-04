@@ -5,7 +5,7 @@ import './space.css';
 // Hugging Face Space variant: no landing page, just the tool plus a compact model card.
 // HF already renders the Space title, likes and repo links above the iframe.
 
-const MODEL_REPO = 'jevma-4-E2B-it-L25-ONNX-Q4';
+const MODEL_REPO = 'jevma-4-E2B-it-L25-v2-ONNX-Q4';
 const ext = { target: '_blank', rel: 'noopener noreferrer' } as const;
 
 const TAGS = ['WebGPU', 'ONNX', '4-bit', 'Gemma 4 E2B', 'apache-2.0'];

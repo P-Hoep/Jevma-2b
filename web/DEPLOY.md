@@ -34,11 +34,11 @@ Prerequisites: `wrangler` logged in to Cloudflare; `huggingface_hub` installed f
 
 ## When the model on Hugging Face changes
 
-The ONNX model (`p-hoep/jevma-4-E2B-it-L25-ONNX-Q4`) is fetched at runtime, so re-uploading weights to the
+The ONNX model (`p-hoep/jevma-4-E2B-it-L25-v2-ONNX-Q4`; L25-v2 graphs take option spans + pause tokens, see `encodeWithOptionSpans` in `src/engine.ts`) is fetched at runtime, so re-uploading weights to the
 same URL needs no rebuild. However, browsers that already cached the old weights keep using them until the
 cache name in `src/engine.ts` (`CACHE_NAME`) is bumped. Do this when you replace the weights:
 
-1. Bump `CACHE_NAME` in `src/engine.ts` (e.g. `jevma-model-v3` → `v4`) and add the old name to `STALE_CACHES`.
+1. Bump `CACHE_NAME` in `src/engine.ts` (e.g. `jevma-model-v4` → `v5`) and add the old name to `STALE_CACHES`.
 2. Re-check the demo questions on **WebGPU**: `npm run dev`, then in the browser console run
    `await __jevmmaEval()` (every row should have `correct: true`). Remove or replace any that fail.
 3. Update the size label in `Playground.tsx` / `App.tsx` and the numbers in `src/data.ts` if they changed.

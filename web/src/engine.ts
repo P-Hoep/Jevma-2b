@@ -13,10 +13,10 @@ export const DEFAULT_MODEL_URL: string = import.meta.env.VITE_MODEL_BASE_URL ?? 
 /** The model source the user picked in the playground settings, else the build default. */
 export const currentModelUrl = () => localStorage.getItem(MODEL_URL_KEY) || DEFAULT_MODEL_URL;
 
-export const TOKENIZER_REPO = 'p-hoep/jevma-4-E2B-it-L25-ONNX-Q4';
+export const TOKENIZER_REPO = 'p-hoep/jevma-4-E2B-it-L25-v2-ONNX-Q4';
 // Bump when the weights at the model URL are replaced (see DEPLOY.md); older caches are deleted on load.
-const CACHE_NAME = 'jevma-model-v3';
-const STALE_CACHES = ['jevma-model-v1', 'jevma-model-v2'];
+const CACHE_NAME = 'jevma-model-v4';
+const STALE_CACHES = ['jevma-model-v1', 'jevma-model-v2', 'jevma-model-v3'];
 const KEYS = 'ABCDEFGHIJ';
 
 export type Backend = 'WebGPU' | 'WASM';
@@ -37,10 +37,10 @@ export interface DecisionResult {
   warm: boolean;
 }
 
-type Tokenizer = (text: string) => Promise<{
+type Tokenizer = ((text: string) => Promise<{
   input_ids: { data: ArrayLike<number | bigint> };
   attention_mask: { data: ArrayLike<number | bigint> };
-}>;
+}>) & { encode(text: string, options?: { add_special_tokens?: boolean }): number[] };
 
 export type KeyStyle = 'alpha' | 'numeric' | 'index';
 
@@ -61,6 +61,38 @@ export function formatPrompt(context: string, choices: string[], question?: stri
   choices.forEach((c, i) => lines.push(`  [${keys[i]}] ${String(c).trim()}`));
   lines.push('\nDecision:');
   return `<start_of_turn>user\n${lines.join('\n')}<end_of_turn>\n<start_of_turn>model\n`;
+}
+
+/**
+ * Port of `encode_with_option_spans` in src/jevmma/prompting.py (L25-v2 equivariant head): token ids plus the index
+ * of each option's last token and of the decision token. Contexts are not truncated here (the playground's inputs are
+ * short); the model accepts 2048+ tokens.
+ */
+export function encodeWithOptionSpans(
+  tokenizer: Tokenizer,
+  context: string,
+  choices: string[],
+  question?: string | null,
+  keyStyle: KeyStyle = 'alpha',
+  pauseIds: number[] = [],
+): { ids: number[]; optEnds: number[]; decisionIdx: number } {
+  const keys = KEY_STYLES[keyStyle];
+  const ctx = (context || '').trim();
+  let prefix = '<start_of_turn>user\nEvaluate the context and assign calibrated decision probabilities to each option.';
+  if (ctx) prefix += '\n\nContext:\n';
+  let mid = '';
+  if (question && question.trim()) mid += `\n\nQuestion:\n${question.trim()}`;
+  mid += '\n\nOptions:';
+  const enc = (t: string) => tokenizer.encode(t, { add_special_tokens: false });
+
+  const ids = [...tokenizer.encode(prefix, { add_special_tokens: true }), ...(ctx ? enc(ctx) : []), ...enc(mid)];
+  const optEnds: number[] = [];
+  choices.forEach((c, i) => {
+    ids.push(...enc(`\n  [${keys[i]}] ${String(c).trim()}`));
+    optEnds.push(ids.length - 1);
+  });
+  ids.push(...enc('\n\nDecision:<end_of_turn>\n<start_of_turn>model\n'), ...pauseIds);
+  return { ids, optEnds, decisionIdx: ids.length - 1 };
 }
 
 export interface DecideInput {
@@ -159,6 +191,9 @@ export class DecisionEngine {
   private session: ort.InferenceSession | null = null;
   private tokenizer: Tokenizer | null = null;
   private runs = 0;
+  /** L25-v2 graphs take option spans (opt_end_indices / opt_mask / decision_idx) and trailing pause tokens. */
+  private equivariant = false;
+  private pauseIds: number[] = [];
   backend: Backend | null = null;
   loadedFrom: string | null = null;
   // One model, many callers (playground tab, game tab): share a single in-flight load and run one inference at a time.
@@ -220,6 +255,14 @@ export class DecisionEngine {
       });
       this.backend = 'WASM';
     }
+    this.equivariant = this.session.inputNames.includes('opt_end_indices');
+    this.pauseIds = [];
+    if (this.equivariant) {
+      const cfg = await fetch(joinUrl(baseUrl, 'equivariant_head_config.json'))
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+      this.pauseIds = Array.isArray(cfg?.pause_token_ids) ? cfg.pause_token_ids.map(Number) : [];
+    }
     this.loadedFrom = baseUrl;
     this.runs = 0;
     onProgress({ phase: 'session', loaded: 1, total: 1 });
@@ -237,16 +280,31 @@ export class DecisionEngine {
     if (choices.length < 2 || choices.length > 10) {
       throw new Error(`Provide between 2 and 10 options (currently ${choices.length}).`);
     }
-    const enc = await this.tokenizer(formatPrompt(context, choices, question, keyStyle));
-    const ids = BigInt64Array.from(Array.from(enc.input_ids.data, (x) => BigInt(x)));
-    const mask = BigInt64Array.from(Array.from(enc.attention_mask.data, (x) => BigInt(x)));
-    const shape = [1, ids.length];
+    let feeds: Record<string, ort.Tensor>;
+    let ids: BigInt64Array;
+    if (this.equivariant) {
+      const span = encodeWithOptionSpans(this.tokenizer, context, choices, question, keyStyle, this.pauseIds);
+      ids = BigInt64Array.from(span.ids, (x) => BigInt(x));
+      const n = choices.length;
+      feeds = {
+        input_ids: new ort.Tensor('int64', ids, [1, ids.length]),
+        attention_mask: new ort.Tensor('int64', new BigInt64Array(ids.length).fill(1n), [1, ids.length]),
+        opt_end_indices: new ort.Tensor('int64', BigInt64Array.from(span.optEnds, (x) => BigInt(x)), [1, n]),
+        opt_mask: new ort.Tensor('bool', new Uint8Array(n).fill(1), [1, n]),
+        decision_idx: new ort.Tensor('int64', BigInt64Array.of(BigInt(span.decisionIdx)), [1]),
+      };
+    } else {
+      const enc = await this.tokenizer(formatPrompt(context, choices, question, keyStyle));
+      ids = BigInt64Array.from(Array.from(enc.input_ids.data, (x) => BigInt(x)));
+      const mask = BigInt64Array.from(Array.from(enc.attention_mask.data, (x) => BigInt(x)));
+      feeds = {
+        input_ids: new ort.Tensor('int64', ids, [1, ids.length]),
+        attention_mask: new ort.Tensor('int64', mask, [1, ids.length]),
+      };
+    }
 
     const t0 = performance.now();
-    const out = await this.session.run({
-      input_ids: new ort.Tensor('int64', ids, shape),
-      attention_mask: new ort.Tensor('int64', mask, shape),
-    });
+    const out = await this.session.run(feeds);
     const latencyMs = performance.now() - t0;
     this.runs += 1;
 

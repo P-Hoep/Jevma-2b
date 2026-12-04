@@ -275,8 +275,8 @@ export default function Playground() {
     <div className="pg" ref={rootRef}>
       <div className="pg-head">
         <div className="pg-model">
-          <span className="mono">p-hoep/jevma-4-E2B-it-L25-ONNX-Q4</span>
-          <span className="pg-model-meta">ONNX Q4 · 2.07 GB</span>
+          <span className="mono">p-hoep/jevma-4-E2B-it-L25-v2-ONNX-Q4</span>
+          <span className="pg-model-meta">ONNX Q4 · 2.14 GB</span>
         </div>
         <div className="pg-head-right">
           <span className={`status ${statusPill.cls}`}>
@@ -535,7 +535,7 @@ function EmptyState() {
       </div>
       <h3>Run a decision on your GPU</h3>
       <p className="muted small">
-        Choose a scenario, or pick a task type and write your own. The 2.07 GB model downloads once from Hugging Face, is
+        Choose a scenario, or pick a task type and write your own. The 2.14 GB model downloads once from Hugging Face, is
         cached in your browser, and executes locally via WebGPU.
       </p>
     </div>

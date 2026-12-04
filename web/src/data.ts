@@ -7,7 +7,7 @@ export const hfRepo = (repo: string) => `${HF}/p-hoep/${repo}`;
 export const LINKS = {
   hfL25: hfRepo('jevma-4-E2B-it-L25'),
   hfFlagship: hfRepo('jevma-4-E2B-it'),
-  hfOnnx: hfRepo('jevma-4-E2B-it-L25-ONNX-Q4'),
+  hfOnnx: hfRepo('jevma-4-E2B-it-L25-v2-ONNX-Q4'),
   hfProfile: `${HF}/p-hoep`,
   github: 'https://github.com/P-Hoep/Jevmma-2b',
   jevbench: 'https://github.com/fstandhartinger/jevbench',
@@ -74,7 +74,7 @@ export interface Variant {
 }
 
 export const VARIANTS: Variant[] = [
-  { name: 'Jevma L25 · WebGPU ONNX', repo: 'jevma-4-E2B-it-L25-ONNX-Q4', format: 'ONNX Q4 · FP32 act', size: '2.07 GB', p50: '209 ms', blurb: 'Full-corpus 25L asymmetric 4-bit. Runs in browser (79.2% orig, 42.3% hard, 0.046 ECE).', featured: true },
+  { name: 'Jevma L25-v2 · WebGPU ONNX', repo: 'jevma-4-E2B-it-L25-v2-ONNX-Q4', format: 'ONNX Q4 · FP32 act', size: '2.14 GB', p50: '—', blurb: 'L25-v2 with equivariant option head + pause tokens, asymmetric 4-bit. Runs in browser (80.6% orig, 48.6% hard, 0.056 ECE).', featured: true },
   { name: 'Jevma L25 · Full-Corpus', repo: 'jevma-4-E2B-it-L25', format: 'bf16 · 25 layers', size: '6.19 GB', p50: '18.1 ms', blurb: 'RTX 5090 speed champion (80.6% orig, 44.1% hard, 0.043 ECE).' },
   { name: 'Jevma L25 · MLX 4-bit', repo: 'jevma-4-E2B-it-L25-MLX-4bit', format: 'MLX 4-bit', size: '1.76 GB', p50: '302 ms', blurb: 'Apple Silicon Metal winner (80.6% orig, 88.9% para, 44.1% hard).' },
   { name: 'Jevma L25 · MLX 8-bit', repo: 'jevma-4-E2B-it-L25-MLX-8bit', format: 'MLX 8-bit', size: '3.30 GB', p50: '453 ms', blurb: 'Max calibration on Apple Silicon (ECE 0.044 on original).' },

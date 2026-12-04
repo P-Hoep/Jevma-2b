@@ -126,7 +126,7 @@ export default function App() {
                 <h2>Runs entirely in your browser</h2>
               </div>
               <p>
-                The L25 variant, exported to 4-bit ONNX (2.07 GB), executes on your GPU via WebGPU. No server, no API key:
+                The L25 variant, exported to 4-bit ONNX (2.14 GB), executes on your GPU via WebGPU. No server, no API key:
                 nothing leaves your machine. Weights stream from{' '}
                 <a href={LINKS.hfOnnx} {...ext}>
                   Hugging Face

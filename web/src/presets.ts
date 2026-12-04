@@ -25,7 +25,7 @@ const NOUL = ['false', 'true'];
 /**
  * Demo scenarios, written in the style of SargeDev/jev-distill-corpus-v3 (state + question + short options).
  * Every one is answered correctly by the in-browser 4-bit WebGPU build (top answer clear of the runner-up by
- * at least 3 points; re-checked against p-hoep/jevma-4-E2B-it-L25-ONNX-Q4 on 2026-12-03); run `await __jevmmaEval()` in the dev console to re-check them after a model change.
+ * at least 3 points; re-checked against p-hoep/jevma-4-E2B-it-L25-v2-ONNX-Q4 on 2026-12-04, CPU); run `await __jevmmaEval()` in the dev console to re-check them after a model change.
  */
 export const PRESETS: Preset[] = [
   // ---------------- choice ----------------
