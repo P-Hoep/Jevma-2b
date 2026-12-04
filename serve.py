@@ -223,6 +223,10 @@ class JevmmaONNX:
         self._encode_spans = encode_with_option_spans
 
         p = Path(model_path)
+        if not p.exists():
+            from huggingface_hub import snapshot_download
+
+            p = Path(snapshot_download(repo_id=model_path))
         onnx_file = p if p.is_file() else (p / "model.onnx")
         model_dir = onnx_file.parent
         if not onnx_file.exists():
