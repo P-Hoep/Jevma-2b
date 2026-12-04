@@ -12,7 +12,12 @@ from pathlib import Path
 from huggingface_hub import HfApi, snapshot_download
 
 
-def build_mlx_readme(variant_repo: str, parent_repo: str, bits: int) -> str:
+def build_mlx_readme(variant_repo: str, parent_repo: str, bits: int, is_equivariant: bool = False) -> str:
+    head_desc = (
+        "the permutation-equivariant `EquivariantOptionHead` (`equivariant_head.safetensors`, 6 latent pause tokens, unlimited choices)"
+        if is_equivariant
+        else "the 2-layer MLP `DecisionHead` (`decision_head.safetensors`)"
+    )
     return f"""---
 language:
   - en
@@ -41,7 +46,7 @@ tags:
 
 # {variant_repo.split('/')[-1]} (Apple Silicon MLX {bits}-bit)
 
-Native **Apple Silicon (M1/M2/M3/M4 Metal GPU)** `{bits}-bit` MLX quantized version of [`{parent_repo}`](https://huggingface.co/{parent_repo}), with unused vision/audio towers stripped and the 2-layer MLP `DecisionHead` (`decision_head.safetensors`) preserved in full `float32`.
+Native **Apple Silicon (M1/M2/M3/M4 Metal GPU)** `{bits}-bit` MLX quantized version of [`{parent_repo}`](https://huggingface.co/{parent_repo}), with unused vision/audio towers stripped and {head_desc} preserved in full `float32`.
 
 ## Quickstart on Mac (Apple Silicon)
 ```bash
@@ -137,14 +142,20 @@ def main() -> None:
                 cmd.extend(["--quant-predicate", args.quant_predicate])
             subprocess.run(cmd, check=True)
 
-            # Copy unquantized float32 DecisionHead + Mac MLX SDK + License + Model Card
-            for fname in ("decision_head.safetensors", "decision_head_config.json"):
+            # Copy unquantized float32 Head (v2 EquivariantOptionHead or v1 DecisionHead) + Mac MLX SDK + License + Model Card
+            is_equiv = (src_path / "equivariant_head_config.json").is_file()
+            head_files = (
+                ("equivariant_head.safetensors", "equivariant_head_config.json")
+                if is_equiv
+                else ("decision_head.safetensors", "decision_head_config.json")
+            )
+            for fname in head_files:
                 shutil.copy2(src_path / fname, out_dir / fname)
             shutil.copy2(repo_root / "hf_bundle" / "jevmma_mlx.py", out_dir / "jevmma_mlx.py")
             if (repo_root / "LICENSE").is_file():
                 shutil.copy2(repo_root / "LICENSE", out_dir / "LICENSE")
             (out_dir / "README.md").write_text(
-                build_mlx_readme(variant_repo, args.base_hf_repo, bits), encoding="utf-8"
+                build_mlx_readme(variant_repo, args.base_hf_repo, bits, is_equivariant=is_equiv), encoding="utf-8"
             )
 
             size_gb = sum(f.stat().st_size for f in out_dir.rglob("*") if f.is_file()) / (1024**3)
