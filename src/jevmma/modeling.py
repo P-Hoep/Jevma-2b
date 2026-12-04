@@ -3,22 +3,26 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file, save_file
 from transformers import AutoConfig, AutoTokenizer
 
-from .prompting import PROMPT_FORMAT_VERSION, format_decision_prompt
+from .prompting import PROMPT_FORMAT_VERSION, encode_with_option_spans, format_decision_prompt
 
 HEAD_WEIGHTS_FILENAME = "decision_head.safetensors"
 HEAD_CONFIG_FILENAME = "decision_head_config.json"
+EQUIVARIANT_HEAD_WEIGHTS_FILENAME = "equivariant_head.safetensors"
+EQUIVARIANT_HEAD_CONFIG_FILENAME = "equivariant_head_config.json"
 
 
 @dataclass
@@ -104,6 +108,147 @@ class DecisionHead(nn.Module):
         return head.to(device=device, dtype=torch.float32)
 
 
+@dataclass
+class EquivariantHeadConfig:
+    hidden_size: int = 1536
+    proj_dim: int = 512
+    num_heads: int = 4
+    dropout: float = 0.1
+    use_learned_temp: bool = True
+    tau_min: float = 0.25
+    pause_token_ids: list[int] = field(default_factory=list)
+    prompt_format_version: str = "v2"
+
+    def save(self, save_dir: str | os.PathLike[str]) -> Path:
+        path = Path(save_dir) / EQUIVARIANT_HEAD_CONFIG_FILENAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
+        return path
+
+    @classmethod
+    def load(cls, path_or_repo: str | os.PathLike[str]) -> "EquivariantHeadConfig":
+        local_path = Path(path_or_repo) / EQUIVARIANT_HEAD_CONFIG_FILENAME
+        if local_path.is_file():
+            data = json.loads(local_path.read_text(encoding="utf-8"))
+        else:
+            downloaded = hf_hub_download(repo_id=str(path_or_repo), filename=EQUIVARIANT_HEAD_CONFIG_FILENAME)
+            data = json.loads(Path(downloaded).read_text(encoding="utf-8"))
+        valid_fields = {f for f in cls.__dataclass_fields__}
+        return cls(**{k: v for k, v in data.items() if k in valid_fields})
+
+
+class EquivariantOptionHead(nn.Module):
+    """L25-v2 permutation-equivariant per-option head with cross-option attention + learned temperature."""
+
+    def __init__(self, config: EquivariantHeadConfig | None = None):
+        super().__init__()
+        self.config = config or EquivariantHeadConfig()
+        hidden_size = self.config.hidden_size
+        proj_dim = self.config.proj_dim
+        dropout = self.config.dropout
+
+        self.use_learned_temp = self.config.use_learned_temp
+        self.tau_min = self.config.tau_min
+
+        self.opt_norm = nn.LayerNorm(hidden_size)
+        self.dec_norm = nn.LayerNorm(hidden_size)
+        self.cond_proj = nn.Linear(hidden_size * 2, proj_dim)
+        self.dec_proj = nn.Linear(hidden_size, proj_dim)
+
+        self.attn_norm = nn.LayerNorm(proj_dim)
+        self.cross_opt_attn = nn.MultiheadAttention(proj_dim, self.config.num_heads, dropout=dropout, batch_first=True)
+        self.ffn_norm = nn.LayerNorm(proj_dim)
+        self.ffn = nn.Sequential(
+            nn.Linear(proj_dim, proj_dim * 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(proj_dim * 2, proj_dim),
+            nn.Dropout(dropout),
+        )
+
+        self.scorer = nn.Sequential(
+            nn.LayerNorm(proj_dim * 2),
+            nn.Linear(proj_dim * 2, proj_dim // 2),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(proj_dim // 2, 1),
+        )
+
+        if self.use_learned_temp:
+            self.temp_proj = nn.Linear(proj_dim, 1)
+            nn.init.zeros_(self.temp_proj.weight)
+            nn.init.constant_(self.temp_proj.bias, math.log(math.expm1(max(1.0 - self.tau_min, 1e-4))))
+
+    def forward(
+        self,
+        opt_hidden: torch.Tensor,
+        dec_hidden: torch.Tensor,
+        opt_mask: torch.Tensor,
+    ) -> torch.Tensor:
+        opt_h = self.opt_norm(opt_hidden.float())
+        dec_h = self.dec_norm(dec_hidden.float())
+        dec_exp = dec_h.unsqueeze(1).expand_as(opt_h)
+
+        x = F.gelu(self.cond_proj(torch.cat([opt_h, dec_exp], dim=-1)))
+        d = F.gelu(self.dec_proj(dec_h))
+
+        x_norm = self.attn_norm(x)
+        attn_out, _ = self.cross_opt_attn(x_norm, x_norm, x_norm, key_padding_mask=~opt_mask, need_weights=False)
+        x = x + attn_out
+        x = x + self.ffn(self.ffn_norm(x))
+
+        d_exp = d.unsqueeze(1).expand_as(x)
+        logits = self.scorer(torch.cat([d_exp, x], dim=-1)).squeeze(-1)
+
+        if self.use_learned_temp:
+            tau = F.softplus(self.temp_proj(d)) + self.tau_min
+            logits = logits / tau
+
+        return logits.masked_fill(~opt_mask, -1e4)
+
+    def save_pretrained(self, save_dir: str | os.PathLike[str]) -> None:
+        save_path = Path(save_dir)
+        save_path.mkdir(parents=True, exist_ok=True)
+        self.config.save(save_path)
+        state = {k: v.detach().cpu().float().contiguous() for k, v in self.state_dict().items()}
+        save_file(state, str(save_path / EQUIVARIANT_HEAD_WEIGHTS_FILENAME))
+
+    @classmethod
+    def from_pretrained(
+        cls,
+        path_or_repo: str | os.PathLike[str],
+        device: str | torch.device = "cpu",
+    ) -> "EquivariantOptionHead":
+        local_dir = Path(path_or_repo)
+        config = EquivariantHeadConfig.load(path_or_repo)
+        head = cls(config)
+        local_weights = local_dir / EQUIVARIANT_HEAD_WEIGHTS_FILENAME
+        weights_file = (
+            str(local_weights)
+            if local_weights.is_file()
+            else hf_hub_download(repo_id=str(path_or_repo), filename=EQUIVARIANT_HEAD_WEIGHTS_FILENAME)
+        )
+        head.load_state_dict(load_file(weights_file), strict=True)
+        return head.to(device=device, dtype=torch.float32)
+
+
+def has_equivariant_head(path_or_repo: str | os.PathLike[str]) -> bool:
+    """Return True if the local directory or HF repo contains an L25-v2 EquivariantOptionHead."""
+    local_dir = Path(path_or_repo)
+    if local_dir.is_dir():
+        return (local_dir / EQUIVARIANT_HEAD_CONFIG_FILENAME).is_file()
+    try:
+        from huggingface_hub import file_exists
+
+        return bool(file_exists(repo_id=str(path_or_repo), filename=EQUIVARIANT_HEAD_CONFIG_FILENAME))
+    except Exception:
+        try:
+            hf_hub_download(repo_id=str(path_or_repo), filename=EQUIVARIANT_HEAD_CONFIG_FILENAME)
+            return True
+        except Exception:
+            return False
+
+
 def resolve_hidden_size(config: Any) -> int:
     """Resolve text hidden size for Gemma 4 multimodal or standard causal LM configs."""
     text_cfg = getattr(config, "text_config", None)
@@ -184,18 +329,13 @@ def load_backbone(
     return AutoModelForCausalLM.from_pretrained(model_id_or_path, **kwargs)
 
 
-def extract_last_token_hidden_state(
+def extract_full_hidden_states(
     backbone: nn.Module,
     input_ids: torch.Tensor,
     attention_mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Run a single forward pass and gather the final non-padding token's hidden state.
-
-    Automatically targets the inner text decoder on multimodal models (like Gemma 4 E2B)
-    to avoid vision/audio towers and the vocabulary lm_head projection.
-    """
+    """Run a single forward pass and return full sequence hidden states ``(B, T, H)``."""
     target = backbone
-    # Unwrap PEFT wrapper if present while keeping LoRA hooks active on the submodules.
     if hasattr(target, "base_model") and hasattr(target.base_model, "model"):
         inner = target.base_model.model
     else:
@@ -208,8 +348,8 @@ def extract_last_token_hidden_state(
             use_cache=False,
             return_dict=True,
         )
-        hidden = outputs.last_hidden_state
-    elif hasattr(inner, "language_model"):
+        return outputs.last_hidden_state
+    if hasattr(inner, "language_model"):
         lm = inner.language_model
         lm_core = lm.model if hasattr(lm, "model") else lm
         outputs = lm_core(
@@ -218,35 +358,55 @@ def extract_last_token_hidden_state(
             use_cache=False,
             return_dict=True,
         )
-        hidden = outputs.last_hidden_state
-    elif hasattr(inner, "model"):
+        return outputs.last_hidden_state
+    if hasattr(inner, "model"):
         outputs = inner.model(
             input_ids=input_ids,
             attention_mask=attention_mask,
             use_cache=False,
             return_dict=True,
         )
-        hidden = outputs.last_hidden_state
-    else:
-        outputs = backbone(
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            use_cache=False,
-            return_dict=True,
-        )
-        if hasattr(outputs, "last_hidden_state") and outputs.last_hidden_state is not None:
-            hidden = outputs.last_hidden_state
-        else:
-            outputs = backbone(
-                input_ids=input_ids,
-                attention_mask=attention_mask,
-                output_hidden_states=True,
-                use_cache=False,
-                return_dict=True,
-            )
-            hidden = outputs.hidden_states[-1]
+        return outputs.last_hidden_state
 
-    # Gather last non-padding token index per batch row (works for both left and right padding).
+    outputs = backbone(
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+        use_cache=False,
+        return_dict=True,
+    )
+    if hasattr(outputs, "last_hidden_state") and outputs.last_hidden_state is not None:
+        return outputs.last_hidden_state
+    outputs = backbone(
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+        output_hidden_states=True,
+        use_cache=False,
+        return_dict=True,
+    )
+    return outputs.hidden_states[-1]
+
+
+def gather_option_and_decision_states(
+    hidden: torch.Tensor,
+    opt_end_indices: torch.Tensor,
+    decision_indices: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Gather per-option end hidden states ``(B, K, H)`` and decision hidden state ``(B, H)``."""
+    batch_size, k = opt_end_indices.shape
+    hdim = hidden.size(-1)
+    idx_exp = opt_end_indices.unsqueeze(-1).expand(batch_size, k, hdim)
+    opt_h = torch.gather(hidden, dim=1, index=idx_exp)
+    dec_h = hidden[torch.arange(batch_size, device=hidden.device), decision_indices, :]
+    return opt_h, dec_h
+
+
+def extract_last_token_hidden_state(
+    backbone: nn.Module,
+    input_ids: torch.Tensor,
+    attention_mask: torch.Tensor,
+) -> torch.Tensor:
+    """Run a single forward pass and gather the final non-padding token's hidden state."""
+    hidden = extract_full_hidden_states(backbone, input_ids, attention_mask)
     batch_size, seq_len = attention_mask.shape
     positions = torch.arange(seq_len, device=attention_mask.device).unsqueeze(0).expand(batch_size, -1)
     masked_positions = positions * attention_mask.long()
@@ -256,25 +416,35 @@ def extract_last_token_hidden_state(
 
 
 class JevmmaModel(nn.Module):
-    """Unified single-pass Jev decision model combining Gemma 4 E2B + DecisionHead."""
+    """Unified single-pass Jev decision model supporting both v1 (DecisionHead) and v2 (EquivariantOptionHead)."""
 
     def __init__(
         self,
         backbone: nn.Module,
-        decision_head: DecisionHead,
+        decision_head: DecisionHead | EquivariantOptionHead,
         tokenizer: Any,
     ):
         super().__init__()
         self.backbone = backbone
         self.decision_head = decision_head
         self.tokenizer = tokenizer
+        self.is_equivariant = isinstance(decision_head, EquivariantOptionHead)
+        self.max_choices: int | None = None if self.is_equivariant else decision_head.config.max_choices
 
     def forward(
         self,
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor,
         num_choices: torch.Tensor | None = None,
+        opt_end_indices: torch.Tensor | None = None,
+        opt_mask: torch.Tensor | None = None,
+        decision_indices: torch.Tensor | None = None,
     ) -> torch.Tensor:
+        if self.is_equivariant:
+            assert opt_end_indices is not None and opt_mask is not None and decision_indices is not None
+            hidden = extract_full_hidden_states(self.backbone, input_ids, attention_mask)
+            opt_h, dec_h = gather_option_and_decision_states(hidden, opt_end_indices, decision_indices)
+            return self.decision_head(opt_h, dec_h, opt_mask)
         pooled = extract_last_token_hidden_state(self.backbone, input_ids, attention_mask)
         return self.decision_head(pooled, num_choices=num_choices)
 
@@ -285,32 +455,60 @@ class JevmmaModel(nn.Module):
         choices: Sequence[str],
         question: str | None = None,
         key_style: str = "alpha",
-        max_length: int = 1024,
+        max_length: int | None = None,
     ) -> dict[str, Any]:
-        """Run single-pass calibrated decision inference over 2..10 candidate choices."""
+        """Run single-pass calibrated decision inference (2..10 choices for v1, unlimited for v2)."""
         t0 = time.perf_counter()
-        prompt = format_decision_prompt(
-            context=context,
-            choices=choices,
-            question=question,
-            key_style=key_style,
-            use_gemma_turns=True,
-        )
-        encoded = self.tokenizer(
-            prompt,
-            return_tensors="pt",
-            truncation=True,
-            max_length=max_length,
-        )
         device = next(self.decision_head.parameters()).device
-        input_ids = encoded["input_ids"].to(device)
-        attention_mask = encoded["attention_mask"].to(device)
-        num_choices = torch.tensor([len(choices)], dtype=torch.long, device=device)
 
-        logits = self.forward(input_ids=input_ids, attention_mask=attention_mask, num_choices=num_choices)
-        probs = torch.softmax(logits[:, : len(choices)], dim=-1)[0].cpu().tolist()
+        if self.is_equivariant:
+            ml = max_length if max_length is not None else 2048
+            pause_ids = getattr(self.decision_head.config, "pause_token_ids", None) or []
+            ids, opt_ends, dec_idx = encode_with_option_spans(
+                self.tokenizer,
+                context=context,
+                choices=choices,
+                question=question,
+                key_style=key_style,
+                max_length=ml,
+                pause_token_ids=pause_ids,
+            )
+            input_ids = torch.tensor([ids], dtype=torch.long, device=device)
+            attention_mask = torch.ones_like(input_ids)
+            opt_end_t = torch.tensor([opt_ends], dtype=torch.long, device=device)
+            opt_mask_t = torch.ones((1, len(choices)), dtype=torch.bool, device=device)
+            dec_idx_t = torch.tensor([dec_idx], dtype=torch.long, device=device)
+            logits = self.forward(
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+                opt_end_indices=opt_end_t,
+                opt_mask=opt_mask_t,
+                decision_indices=dec_idx_t,
+            )
+            probs = torch.softmax(logits, dim=-1)[0].cpu().tolist()
+        else:
+            ml = max_length if max_length is not None else 1024
+            prompt = format_decision_prompt(
+                context=context,
+                choices=choices,
+                question=question,
+                key_style=key_style,
+                use_gemma_turns=True,
+            )
+            encoded = self.tokenizer(
+                prompt,
+                return_tensors="pt",
+                truncation=True,
+                max_length=ml,
+            )
+            input_ids = encoded["input_ids"].to(device)
+            attention_mask = encoded["attention_mask"].to(device)
+            num_choices = torch.tensor([len(choices)], dtype=torch.long, device=device)
+
+            logits = self.forward(input_ids=input_ids, attention_mask=attention_mask, num_choices=num_choices)
+            probs = torch.softmax(logits[:, : len(choices)], dim=-1)[0].cpu().tolist()
+
         latency_ms = (time.perf_counter() - t0) * 1000.0
-
         best_idx = max(range(len(probs)), key=lambda i: probs[i])
         return {
             "best_index": best_idx,
@@ -331,7 +529,7 @@ class JevmmaModel(nn.Module):
     @classmethod
     def from_pretrained(
         cls,
-        model_id_or_path: str = "p-hoep/jevma-4-E2B-it",
+        model_id_or_path: str = "p-hoep/jevma-4-E2B-it-L25-v2",
         torch_dtype: torch.dtype = torch.bfloat16,
         device_map: Any = "auto",
         quantization_config: Any = None,
@@ -349,7 +547,12 @@ class JevmmaModel(nn.Module):
             attn_implementation=attn_implementation,
         )
         head_device = next(backbone.parameters()).device
-        head = DecisionHead.from_pretrained(model_id_or_path, device=head_device)
+        if has_equivariant_head(model_id_or_path):
+            head: DecisionHead | EquivariantOptionHead = EquivariantOptionHead.from_pretrained(
+                model_id_or_path, device=head_device
+            )
+        else:
+            head = DecisionHead.from_pretrained(model_id_or_path, device=head_device)
         backbone.eval()
         head.eval()
         if compile_model and hasattr(torch, "compile"):

@@ -21,21 +21,23 @@
 
 Instead of generating text token-by-token (which causes high tail latency, sampling variance, and JSON parsing failures), **Jevma** strips the unused vision/audio towers and `lm_head` from [`google/gemma-4-E2B-it`](https://huggingface.co/google/gemma-4-E2B-it) and attaches a calibrated `float32` 2-layer MLP **`DecisionHead`** (`1536 → 512 → 10`) with dynamic logit masking.
 
-In **one single forward pass**, Jevma outputs a normalized, calibrated probability distribution across **2 to 10 candidate options** with **100% strict schema validity**:
+In **one single forward pass**, Jevma outputs a normalized, calibrated probability distribution across **2 to 10+ candidate options** (unlimited choices in `L25-v2`) with **100% strict schema validity**:
 
+- **NEW `L25-v2` Flagship ([`p-hoep/jevma-4-E2B-it-L25-v2`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-v2)):** Replaces the fixed 10-slot MLP with a **Permutation-Equivariant Per-Option Head** (`EquivariantOptionHead`), **6 latent pause tokens**, **per-prompt learned temperature**, and **middle-truncated contexts** — setting new all-time highs of **`100.0%` `easy`** (`0.0171` ECE), **`84.72%` `original`** (`+4.16%` over `L25`, `86.1%` paraphrase), **`45.95%` `hard`** (with zero drop at `2048` tokens), and **`88.0%` option-order agreement** (`22.6×` lower order drift) at **`55.5 ms`** p50 on L4.
 - **13.6× faster p95 tail latency** and **11.7× higher top-1 accuracy** than autoregressive `google/gemma-4-E2B-it` (`70%` vs `6%` on held-out eval, `100%` vs `10%` parseable).
-- **25-layer Full-Corpus Flagship (`L25`):** Truncated cleanly to 25 of 35 layers (ending on `full_attention` layer 24 with sliced Per-Layer Embeddings) and trained across the full [`SargeDev/jev-distill-corpus-v3`](https://huggingface.co/datasets/SargeDev/jev-distill-corpus-v3) corpus — hitting **`18.1 ms`** p50 on RTX 5090, **`100.0%` `easy`**, **`80.56%` `original`** (`0.0428` ECE), and **`44.14%` `hard`** on official [`fstandhartinger/jevbench`](https://github.com/fstandhartinger/jevbench).
+- **25-layer Full-Corpus `L25` (v1):** Truncated cleanly to 25 of 35 layers (ending on `full_attention` layer 24 with sliced Per-Layer Embeddings) and trained across the full [`SargeDev/jev-distill-corpus-v3`](https://huggingface.co/datasets/SargeDev/jev-distill-corpus-v3) corpus — hitting **`18.1 ms`** p50 on RTX 5090, **`100.0%` `easy`**, **`80.56%` `original`** (`0.0428` ECE), and **`44.14%` `hard`** on official [`fstandhartinger/jevbench`](https://github.com/fstandhartinger/jevbench).
 - **Zero-loss Edge Quantization:** Our **`1.76 GB` Apple Silicon MLX 4-bit** quant ties full-precision RTX 5090 `bf16` on every JevBench split (`100% / 80.56% / 44.14%`), and our **`1.96 GB` Browser WebGPU ONNX Q4** scores `100% / 79.17% / 42.34%` with `0.0463` ECE.
 
 ---
 
 ## Live Model Family (Hugging Face)
 
-### Recommended: `L25` Full-Corpus Family (25 Layers, Best Overall Speed & Quality)
+### Recommended: `L25-v2` & `L25` Family (25 Layers, Best Overall Speed & Quality)
 
 | Variant | Hugging Face Repo | Runtime | Disk Size | Official JevBench (`easy` / `orig` / `hard`) | Notes |
 | :--- | :--- | :--- | :---: | :---: | :--- |
-| **CUDA `bf16` (Flagship)** | [`p-hoep/jevma-4-E2B-it-L25`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25) | PyTorch / CUDA | 6.19 GB | **100% / 80.6% / 44.1%** | **`18.1 ms`** p50 on RTX 5090, `0.0428` orig ECE |
+| **CUDA `bf16` (`L25-v2` Flagship)** | [`p-hoep/jevma-4-E2B-it-L25-v2`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-v2) | PyTorch / CUDA | 6.19 GB | **100% / 84.7% / 46.0%** | **New Flagship:** Equivariant head + 6 pause tokens, unlimited choices, `0.0171` easy ECE, `88.0%` order agree |
+| **CUDA `bf16` (`L25` v1)** | [`p-hoep/jevma-4-E2B-it-L25`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25) | PyTorch / CUDA | 6.19 GB | 100% / 80.6% / 44.1% | **`18.1 ms`** p50 on RTX 5090, `0.0428` orig ECE |
 | **Apple Silicon MLX 4-bit** | [`p-hoep/jevma-4-E2B-it-L25-MLX-4bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-MLX-4bit) | macOS Metal | **1.76 GB** | **100% / 80.6% / 44.1%** | **Recommended on Mac** (`88.9%` paraphrase, `0.6905` hard Brier) |
 | **Browser WebGPU ONNX Q4** | [`p-hoep/jevma-4-E2B-it-L25-ONNX-Q4`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-ONNX-Q4) | `onnxruntime-web` | **1.96 GB** | **100% / 79.2% / 42.3%** | **Runs 100% in browser** (`0.0463` orig ECE, `86.1%` paraphrase) |
 | **Apple Silicon MLX 6-bit** | [`p-hoep/jevma-4-E2B-it-L25-MLX-6bit`](https://huggingface.co/p-hoep/jevma-4-E2B-it-L25-MLX-6bit) | macOS Metal | 2.53 GB | 100% / 80.6% / 41.4% | High-fidelity Mac Metal (`0.2503` orig Brier) |
@@ -61,7 +63,8 @@ All 231 public tasks (`easy` 48, `original` 72, `hard` 111) evaluated via the na
 
 | Model / Hardware | Disk GB | `easy` Acc | `easy` ECE | `original` Acc | `original` ECE | `original` Paraphrase | `hard` Acc | `hard` Brier (↓) | `original` p50 ms |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`L25` `bf16` (RTX 5090)** | 6.19 | **100.00%** | **0.0221** | 80.56% | **0.0428** | — | **44.14%** | — | **18.1 ms** |
+| **`L25-v2` `bf16` (Colab L4, Flagship)** | 6.19 | **100.00%** | **0.0171** | **84.72%** | 0.0703 | 86.1% | **45.95%** | 0.7325 | 55.5 ms |
+| **`L25` `bf16` (RTX 5090)** | 6.19 | **100.00%** | 0.0221 | 80.56% | **0.0428** | 83.3% | 44.14% | 0.7046 | **18.1 ms** |
 | **`L25-MLX-4bit` (Apple M2)** | **1.76** | **100.00%** | 0.0423 | 80.56% | 0.0723 | **88.9%** | **44.14%** | **0.6905** | 301.7 ms |
 | **`L25-ONNX-Q4` (WebGPU / ORT)** | **1.96** | **100.00%** | 0.0413 | 79.17% | 0.0463 | 86.1% | 42.34% | 0.7108 | 209.0 ms (CUDA) |
 | **`L25-MLX-6bit` (Apple M2)** | 2.53 | **100.00%** | **0.0220** | 80.56% | 0.0596 | 83.3% | 41.44% | 0.7670 | 320.5 ms |
@@ -72,7 +75,7 @@ All 231 public tasks (`easy` 48, `original` 72, `hard` 111) evaluated via the na
 
 ## Quickstart
 
-### 1. Python / CUDA (`p-hoep/jevma-4-E2B-it-L25`)
+### 1. Python / CUDA (`p-hoep/jevma-4-E2B-it-L25-v2`)
 ```bash
 pip install -r requirements.txt
 pip install -e .
@@ -80,7 +83,7 @@ pip install -e .
 ```python
 from jevmma import Jevmma
 
-model = Jevmma.from_pretrained("p-hoep/jevma-4-E2B-it-L25")
+model = Jevmma.from_pretrained("p-hoep/jevma-4-E2B-it-L25-v2")
 result = model.decide(
     context="Primary database replica CPU hit 100% and connection pool is exhausted.",
     choices=[
@@ -141,8 +144,10 @@ const session = await ort.InferenceSession.create(
 - **`hf_bundle/`** — Standalone `jevmma.py` (PyTorch) and `jevmma_mlx.py` (Apple Silicon) SDKs bundled into HF repos
 - **`web/`** — React + Vite + `onnxruntime-web` WebGPU interactive playground (Cloudflare Pages & HF Static Space)
 - **`notebooks/`** — Flagship reproducible notebooks (older Colab runs summarized in [`docs/TRAINING_LOG.md`](docs/TRAINING_LOG.md)):
+  - [`experiment_architecture_ablations_colab.ipynb`](notebooks/experiment_architecture_ablations_colab.ipynb) — Architecture ablation lab & `L25-v2` Colab trainer
+  - [`export_l25_v2_webgpu_q4_colab.ipynb`](notebooks/export_l25_v2_webgpu_q4_colab.ipynb) — `L25-v2` (`EquivariantOptionHead`) 4-bit WebGPU ONNX exporter + JevBench verifier
   - [`Train_Jevma_L25_5090_VastAI_Local.ipynb`](notebooks/Train_Jevma_L25_5090_VastAI_Local.ipynb) — Full-corpus `L25` training on Vast.ai RTX 5090 ($3.16)
-  - [`export_l25_webgpu_q4_fp32act_colab.ipynb`](notebooks/export_l25_webgpu_q4_fp32act_colab.ipynb) — Fixed `float32`-activation WebGPU 4-bit ONNX exporter
+  - [`export_l25_webgpu_q4_fp32act_colab.ipynb`](notebooks/export_l25_webgpu_q4_fp32act_colab.ipynb) — Fixed `float32`-activation WebGPU 4-bit ONNX exporter (`L25` v1)
 - **`scripts/`** — Training, pruning, MLX export (`publish_l25_mlx_mac.sh`), ONNX export (`export_onnx_browser.py`), benchmarking (`benchmark_mlx_jevbench_mac.py`), HF card sync (`sync_all_hf_readmes.py`), and HF Space deploy (`deploy_hf_space.py`)
 - **`docs/` & [`PLAN.md`](PLAN.md)** — Architecture notes, model cards, quantization roadmap, and full project tracking log
 

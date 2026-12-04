@@ -18,7 +18,7 @@ _MODEL_ID: str = "p-hoep/jevma-4-E2B-it"
 
 class DecideRequest(BaseModel):
     context: str = Field(default="")
-    choices: list[str] = Field(..., min_length=2, max_length=10)
+    choices: list[str] = Field(..., min_length=2, max_length=64)
     question: str | None = None
     key_style: str = "alpha"
 
@@ -97,11 +97,13 @@ def _solve_systemone_question(state: Any, q: dict[str, Any]) -> dict[str, Any]:
         else:
             raise HTTPException(status_code=400, detail="choice question missing options/criteria")
 
-        active_keys = keys[:10]
-        res = _MODEL.decide(context=state_str, choices=choice_texts[:10], question=instructions)
+        max_c = getattr(_MODEL, "max_choices", 10)
+        active_keys = keys if max_c is None else keys[:max_c]
+        active_texts = choice_texts if max_c is None else choice_texts[:max_c]
+        res = _MODEL.decide(context=state_str, choices=active_texts, question=instructions)
         probs = res["raw_probabilities"]
         prob_map = {k: float(p) for k, p in zip(active_keys, probs)}
-        for extra_k in keys[10:]:
+        for extra_k in keys[len(active_keys):]:
             prob_map[extra_k] = 0.0
         best_key = active_keys[res["best_index"]]
         return {
@@ -124,11 +126,13 @@ def _solve_systemone_question(state: Any, q: dict[str, Any]) -> dict[str, Any]:
             keys = [str(i) for i in range(6)]
             choice_texts = keys
 
-        active_keys = keys[:10]
-        res = _MODEL.decide(context=state_str, choices=choice_texts[:10], question=instructions)
+        max_c = getattr(_MODEL, "max_choices", 10)
+        active_keys = keys if max_c is None else keys[:max_c]
+        active_texts = choice_texts if max_c is None else choice_texts[:max_c]
+        res = _MODEL.decide(context=state_str, choices=active_texts, question=instructions)
         probs = res["raw_probabilities"]
         prob_map = {k: float(p) for k, p in zip(active_keys, probs)}
-        for extra_k in keys[10:]:
+        for extra_k in keys[len(active_keys):]:
             prob_map[extra_k] = 0.0
         return {
             "type": "score",
@@ -161,8 +165,10 @@ async def systemone(payload: dict[str, Any]) -> dict[str, Any]:
 
     # Flat fallback format: {"state": ..., "options": [...]}
     options = payload.get("options") or payload.get("choices") or ["false", "true"]
-    if not (2 <= len(options) <= 10):
-        raise HTTPException(status_code=400, detail="Options count must be between 2 and 10")
+    max_c = getattr(_MODEL, "max_choices", 10)
+    if len(options) < 2 or (max_c is not None and len(options) > max_c):
+        bound = f"between 2 and {max_c}" if max_c is not None else "at least 2"
+        raise HTTPException(status_code=400, detail=f"Options count must be {bound}")
     res = _MODEL.decide(context=state, choices=options, question=payload.get("question"))
     return {
         "model": payload.get("model") or _MODEL_ID,
@@ -199,7 +205,7 @@ async def chat_completions(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 class JevmmaONNX:
-    """Lightweight ONNX Runtime wrapper matching Jevmma.decide() for serving & JevBench."""
+    """Lightweight ONNX Runtime wrapper matching Jevmma.decide() for serving & JevBench (v1 & L25-v2)."""
 
     def __init__(self, model_path: str):
         from pathlib import Path
@@ -209,11 +215,12 @@ class JevmmaONNX:
         import onnxruntime as ort
         from transformers import AutoTokenizer
 
-        from jevmma.prompting import format_decision_prompt
+        from jevmma.prompting import encode_with_option_spans, format_decision_prompt
 
         self._np = np
         self._time = time
         self._format_prompt = format_decision_prompt
+        self._encode_spans = encode_with_option_spans
 
         p = Path(model_path)
         onnx_file = p if p.is_file() else (p / "model.onnx")
@@ -228,7 +235,17 @@ class JevmmaONNX:
         avail = ort.get_available_providers()
         providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if "CUDAExecutionProvider" in avail else ["CPUExecutionProvider"]
         self.session = ort.InferenceSession(str(onnx_file), providers=providers)
-        print(f"Loaded ONNX model {onnx_file} with providers: {self.session.get_providers()}")
+        input_names = {inp.name for inp in self.session.get_inputs()}
+        self.is_equivariant = "opt_end_indices" in input_names
+        self.max_choices: int | None = None if self.is_equivariant else 10
+        self.pause_token_ids: list[int] = []
+        eq_cfg = model_dir / "equivariant_head_config.json"
+        if eq_cfg.is_file():
+            self.pause_token_ids = list(json.loads(eq_cfg.read_text(encoding="utf-8")).get("pause_token_ids", []))
+        print(
+            f"Loaded ONNX model {onnx_file} (v2_equivariant={self.is_equivariant}, pause={self.pause_token_ids}) "
+            f"with providers: {self.session.get_providers()}"
+        )
 
     def decide(
         self,
@@ -238,21 +255,42 @@ class JevmmaONNX:
         key_style: str = "alpha",
     ) -> dict[str, Any]:
         np = self._np
-        prompt = self._format_prompt(
-            context=context,
-            choices=choices,
-            question=question,
-            key_style=key_style,
-            use_gemma_turns=True,
-        )
-        enc = self.tokenizer(prompt, return_tensors="np", truncation=True, max_length=2048)
-        feeds = {
-            "input_ids": enc["input_ids"].astype(np.int64),
-            "attention_mask": enc["attention_mask"].astype(np.int64),
-        }
-        t0 = self._time.perf_counter()
-        logits = self.session.run(["logits"], feeds)[0][0, : len(choices)].astype(np.float64)
-        latency_ms = (self._time.perf_counter() - t0) * 1000.0
+        if self.is_equivariant:
+            ids, opt_ends, dec_idx = self._encode_spans(
+                self.tokenizer,
+                context=context,
+                choices=choices,
+                question=question,
+                key_style=key_style,
+                max_length=2048,
+                pause_token_ids=self.pause_token_ids,
+            )
+            feeds = {
+                "input_ids": np.array([ids], dtype=np.int64),
+                "attention_mask": np.ones((1, len(ids)), dtype=np.int64),
+                "opt_end_indices": np.array([opt_ends], dtype=np.int64),
+                "opt_mask": np.ones((1, len(choices)), dtype=np.bool_),
+                "decision_idx": np.array([dec_idx], dtype=np.int64),
+            }
+            t0 = self._time.perf_counter()
+            logits = self.session.run(["logits"], feeds)[0][0].astype(np.float64)
+            latency_ms = (self._time.perf_counter() - t0) * 1000.0
+        else:
+            prompt = self._format_prompt(
+                context=context,
+                choices=choices,
+                question=question,
+                key_style=key_style,
+                use_gemma_turns=True,
+            )
+            enc = self.tokenizer(prompt, return_tensors="np", truncation=True, max_length=2048)
+            feeds = {
+                "input_ids": enc["input_ids"].astype(np.int64),
+                "attention_mask": enc["attention_mask"].astype(np.int64),
+            }
+            t0 = self._time.perf_counter()
+            logits = self.session.run(["logits"], feeds)[0][0, : len(choices)].astype(np.float64)
+            latency_ms = (self._time.perf_counter() - t0) * 1000.0
 
         logits = logits - np.max(logits)
         exp_l = np.exp(logits)
