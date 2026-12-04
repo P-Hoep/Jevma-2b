@@ -45,9 +45,50 @@ VARIANT_SPECS: dict[str, dict[str, Any]] = {
         "label": "Browser WebGPU `ONNX-Q4`",
         "runtime": "ONNX Runtime / WebGPU",
         "is_onnx": True,
+        "is_mlx": False,
         "tags": ["jevma", "gemma4", "onnx", "webgpu", "4-bit", "system1", "calibration", "equivariant"],
     },
+    "mlx_4bit": {
+        "repo_id": "p-hoep/jevma-4-E2B-it-L25-v2-MLX-4bit",
+        "label": "Apple Silicon `MLX-4bit`",
+        "runtime": "Apple Silicon Metal / MLX",
+        "is_onnx": False,
+        "is_mlx": True,
+        "local_subdir": "artifacts/jevma-4-E2B-it-L25-v2-MLX-4bit",
+        "tags": ["jevma", "gemma4", "mlx", "apple-silicon", "4-bit", "system1", "calibration", "equivariant"],
+    },
+    "mlx_6bit": {
+        "repo_id": "p-hoep/jevma-4-E2B-it-L25-v2-MLX-6bit",
+        "label": "Apple Silicon `MLX-6bit`",
+        "runtime": "Apple Silicon Metal / MLX",
+        "is_onnx": False,
+        "is_mlx": True,
+        "local_subdir": "artifacts/jevma-4-E2B-it-L25-v2-MLX-6bit",
+        "tags": ["jevma", "gemma4", "mlx", "apple-silicon", "6-bit", "system1", "calibration", "equivariant"],
+    },
+    "mlx_8bit": {
+        "repo_id": "p-hoep/jevma-4-E2B-it-L25-v2-MLX-8bit",
+        "label": "Apple Silicon `MLX-8bit`",
+        "runtime": "Apple Silicon Metal / MLX",
+        "is_onnx": False,
+        "is_mlx": True,
+        "local_subdir": "artifacts/jevma-4-E2B-it-L25-v2-MLX-8bit",
+        "tags": ["jevma", "gemma4", "mlx", "apple-silicon", "8-bit", "system1", "calibration", "equivariant"],
+    },
 }
+
+
+def ensure_jevbench(jevbench_dir: Path) -> None:
+    if not jevbench_dir.exists():
+        print(f"Cloning official JevBench into {jevbench_dir} ...")
+        subprocess.run(
+            ["git", "clone", "--depth", "1", "https://github.com/fstandhartinger/jevbench.git", str(jevbench_dir)],
+            check=True,
+        )
+    chk = subprocess.run([sys.executable, "-c", "import jevbench"], capture_output=True)
+    if chk.returncode != 0:
+        print(f"Installing jevbench into {sys.executable} ...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(jevbench_dir)], check=True)
 
 
 def repo_size_gb(api: HfApi, repo_id: str) -> float:
@@ -66,6 +107,7 @@ def run_jevbench_variant(
     jevbench_dir: Path,
     reports_root: Path,
     port: int,
+    is_mlx: bool = False,
     splits: tuple[str, ...] = ("easy", "original", "hard"),
 ) -> dict[str, Any]:
     variant_dir = reports_root / variant_key
@@ -75,6 +117,8 @@ def run_jevbench_variant(
     cmd = [sys.executable, str(REPO_ROOT / "serve.py"), "--model", model_arg, "--port", str(port)]
     if is_onnx:
         cmd.append("--onnx")
+    elif is_mlx:
+        cmd.append("--mlx")
 
     print(f"\n==================================================================")
     print(f"Benchmarking [{variant_key}] ({model_arg}) on port {port} ...")
@@ -211,6 +255,19 @@ def build_variant_card(variant_key: str, all_results: dict[str, dict[str, Any]])
         quickstart = f"""```bash
 python serve.py --model {repo_id} --onnx --port 8000
 ```"""
+    elif spec.get("is_mlx"):
+        quickstart = f"""```bash
+pip install mlx mlx-lm huggingface_hub
+```
+```python
+from jevmma_mlx import JevmmaMLX
+
+model = JevmmaMLX.from_pretrained("{repo_id}")
+print(model.decide(
+    context="Primary database replica CPU hit 100% and connection pool is exhausted.",
+    choices=["Trigger automated failover", "Restart primary daemon", "Silence alerts"],
+))
+```"""
     else:
         quickstart = f"""```python
 from jevmma import Jevmma
@@ -285,6 +342,7 @@ def main() -> None:
     args = parser.parse_args()
 
     jevbench_dir = Path(args.jevbench_dir)
+    ensure_jevbench(jevbench_dir)
     reports_dir = Path(args.reports_dir)
     reports_dir.mkdir(parents=True, exist_ok=True)
     api = HfApi()
@@ -292,18 +350,31 @@ def main() -> None:
     all_results: dict[str, dict[str, Any]] = {}
     for idx, key in enumerate(args.variants):
         spec = VARIANT_SPECS[key]
-        model_arg = args.onnx_local_dir if (key == "onnx_q4" and args.onnx_local_dir and Path(args.onnx_local_dir).exists()) else spec["repo_id"]
+        is_mlx = bool(spec.get("is_mlx"))
+        local_mlx = REPO_ROOT / spec["local_subdir"] if spec.get("local_subdir") else None
+        if key == "onnx_q4" and args.onnx_local_dir and Path(args.onnx_local_dir).exists():
+            model_arg = args.onnx_local_dir
+        elif local_mlx is not None and local_mlx.is_dir():
+            model_arg = str(local_mlx)
+        else:
+            model_arg = spec["repo_id"]
         splits = run_jevbench_variant(
             variant_key=key,
             model_arg=model_arg,
             is_onnx=spec["is_onnx"],
+            is_mlx=is_mlx,
             jevbench_dir=jevbench_dir,
             reports_root=reports_dir,
             port=args.base_port + idx,
         )
+        disk_gb = (
+            round(sum(f.stat().st_size for f in local_mlx.rglob("*") if f.is_file()) / (1024**3), 2)
+            if (local_mlx is not None and local_mlx.is_dir())
+            else repo_size_gb(api, spec["repo_id"])
+        )
         all_results[key] = {
             "repo_id": spec["repo_id"],
-            "disk_gb": repo_size_gb(api, spec["repo_id"]),
+            "disk_gb": disk_gb,
             "splits": splits,
         }
 
@@ -317,8 +388,10 @@ def main() -> None:
 
     if args.upload:
         sdk_path = REPO_ROOT / "hf_bundle" / "jevmma.py"
+        mlx_sdk_path = REPO_ROOT / "hf_bundle" / "jevmma_mlx.py"
         for key in args.variants:
-            repo_id = VARIANT_SPECS[key]["repo_id"]
+            spec = VARIANT_SPECS[key]
+            repo_id = spec["repo_id"]
             card_md = build_variant_card(key, all_results)
             card_file = reports_dir / f"README_{key}.md"
             card_file.write_text(card_md, encoding="utf-8")
@@ -328,7 +401,14 @@ def main() -> None:
                 repo_id=repo_id,
                 commit_message=f"Update official JevBench results for {repo_id.split('/')[-1]}",
             )
-            if not VARIANT_SPECS[key]["is_onnx"] and sdk_path.is_file():
+            if spec.get("is_mlx") and mlx_sdk_path.is_file():
+                api.upload_file(
+                    path_or_fileobj=str(mlx_sdk_path),
+                    path_in_repo="jevmma_mlx.py",
+                    repo_id=repo_id,
+                    commit_message="Sync v2-compatible jevmma_mlx.py SDK",
+                )
+            elif not spec["is_onnx"] and sdk_path.is_file():
                 api.upload_file(
                     path_or_fileobj=str(sdk_path),
                     path_in_repo="jevmma.py",
