@@ -112,7 +112,7 @@ def main() -> None:
         (4, "4-bit NF4 Quantized", "4-bit", "-4bit"),
     ]:
         target_repo = f"{args.source_model}{suffix}"
-        out_dir = out_root / f"jevma-4-E2B-it-L25-v2{suffix}"
+        out_dir = out_root / f"{args.source_model.split('/')[-1]}{suffix}"
         shutil.rmtree(out_dir, ignore_errors=True)
         out_dir.mkdir(parents=True, exist_ok=True)
 
